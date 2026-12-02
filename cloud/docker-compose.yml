@@ -38,6 +38,8 @@ services:
     volumes:
       - certbot_certs:/etc/letsencrypt
       - certbot_www:/var/www/certbot
+      # Вікі гри MyWay — її викладає GitHub Actions репозиторію MyWay
+      - /srv/myway/wiki:/srv/myway:ro
     depends_on:
       - server
     networks:
