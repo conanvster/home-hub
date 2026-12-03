@@ -12,4 +12,5 @@ RUN VITE_MODE=$VITE_MODE VITE_GIT_COMMIT=$VITE_GIT_COMMIT npm run build
 FROM nginx:alpine
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY myway-game.crt /etc/nginx/myway-game.crt
 EXPOSE 80
