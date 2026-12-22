@@ -34,6 +34,7 @@ export default function App() {
         <Route path="/admin" element={<PrivateRoute><LocalAdminPage /></PrivateRoute>} />
         <Route path="/chat"  element={<PrivateRoute><ChatPage /></PrivateRoute>} />
         <Route path="/knowledge" element={<PrivateRoute><KnowledgePage /></PrivateRoute>} />
+        <Route path="/fitness" element={<PrivateRoute><FitnessPage /></PrivateRoute>} />
         <Route path="*" element={<Navigate to="/kanban" replace />} />
       </Routes>
     );

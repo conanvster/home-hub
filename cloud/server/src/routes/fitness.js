@@ -6,7 +6,31 @@ const { FitnessDay, FitnessWorkout } = require("../models/Fitness");
 const P = require("../fitness/program");
 const S = require("../fitness/service");
 
-router.use(auth);
+// Доступ: або JWT користувача (веб/мобільний застосунок), або довірений локальний сервер
+// (192.168.1.34), що проксіює /api/fitness від імені свого автентифікованого користувача:
+// x-sync-secret (той самий, що й для синхронізації — він і так дає локальному серверу всіх
+// користувачів) + x-hub-user-id (хмарний _id). Лише для цього модуля; користувач має існувати.
+const crypto = require("crypto");
+const User = require("../models/User");
+
+function secretOk(given) {
+  const want = process.env.SYNC_SECRET;
+  if (!want || typeof given !== "string") return false;
+  const a = Buffer.from(given), b = Buffer.from(want);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+router.use((req, res, next) => {
+  if (req.headers["x-sync-secret"] === undefined) return auth(req, res, next);
+  if (!secretOk(req.headers["x-sync-secret"])) return res.status(401).json({ error: "Unauthorized" });
+  const id = req.headers["x-hub-user-id"];
+  if (typeof id !== "string" || !/^[0-9a-f]{24}$/i.test(id)) return res.status(401).json({ error: "x-hub-user-id" });
+  User.findById(id).select("email role").lean().then((u) => {
+    if (!u) return res.status(401).json({ error: "User not found" });
+    req.user = { id: String(u._id), email: u.email, role: u.role, via: "local" };
+    next();
+  }, (err) => res.status(500).json({ error: err.message }));
+});
 
 const wrap = (fn) => (req, res) => fn(req, res).catch((err) => {
   console.error("[fitness]", err.message);

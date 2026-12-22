@@ -28,6 +28,7 @@ app.use("/api/ha",       auth, require("./routes/ha"));
 app.use("/api/chat",     auth, require("./routes/chat"));
 app.use("/api/agent",    auth, require("./routes/agent"));
 app.use("/api/kb",       auth, require("./routes/kb"));
+app.use("/api/fitness",  auth, require("./routes/fitness")); // проксі в хмару
 
 const PORT = process.env.PORT || 3002;
 const SYNC_CRON = process.env.SYNC_CRON || "0 * * * *";

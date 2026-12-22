@@ -561,6 +561,64 @@ async function localPhase() {
     const un = await local("GET", "/api/chat/unread", { token: T2 });
     check("local: непрочитані = 1", un.status === 200 && un.data.some((x) => String(x._id) === String(id1) && x.count === 1), desc(un));
   });
+
+  // «Форма» на локальному сайті: локальний сервер проксіює /api/fitness у хмару
+  // (x-sync-secret + x-hub-user-id), дані — ті самі, що бачить хмара й мобільний застосунок.
+  await step("local: форма", async () => {
+    const [[e1, p1], [e2, p2]] = creds;
+    const L1 = await login(LOCAL, e1, p1), L2 = await login(LOCAL, e2, p2);
+    const C1 = await login(CLOUD, e1, p1), C2 = await login(CLOUD, e2, p2);
+    check("local форма: без токена 401", (await local("GET", "/api/fitness/plan")).status === 401);
+    check("local форма: кривий токен 401", (await local("GET", "/api/fitness/plan", { token: "xxx" })).status === 401);
+    const lib = await local("GET", "/api/fitness/library", { token: L1 });
+    check("local форма: library", lib.status === 200 && lib.data.exercises?.length > 20, desc(lib));
+    const pl = await local("GET", "/api/fitness/plan?date=2026-12-23", { token: L1 });
+    check("local форма: plan 23.12", pl.status === 200 && pl.data.workouts?.[0]?.key === "testUpper", desc(pl));
+    check("local форма: крива дата 400 (статус хмари проходить)", (await local("GET", "/api/fitness/plan?date=2026-13-45x", { token: L1 })).status === 400);
+
+    const d = await local("PUT", "/api/fitness/days/2026-12-25", { token: L1, body: { weight: 104.4, note: "з локального" } });
+    check("local форма: показники дня PUT", d.status === 200 && d.data.weight === 104.4, desc(d));
+    const cd = await cloud("GET", "/api/fitness/days?from=2026-12-25&to=2026-12-25", { token: C1 });
+    check("local форма: показники видно в хмарі", cd.status === 200 && cd.data.length === 1 && cd.data[0].note === "з локального", desc(cd));
+    const me1 = await cloud("GET", "/api/auth/me", { token: C1 });
+    check("local форма: записано на хмарний _id користувача", String(cd.data?.[0]?.userId) === String(me1.data?._id), `${cd.data?.[0]?.userId} vs ${me1.data?._id}`);
+
+    const w = await local("POST", "/api/fitness/workouts", { token: L1, body: { date: "2026-12-25", type: "testUpper", test: { pullups: 6, pushups: 15 }, comment: "локально" } });
+    check("local форма: журнал POST 201", w.status === 201 && w.data.test?.pullups === 6, desc(w));
+    const cw = await cloud("GET", "/api/fitness/workouts", { token: C1 });
+    check("local форма: тренування видно в хмарі", cw.status === 200 && cw.data.some((x) => x._id === w.data?._id && x.comment === "локально"), desc(cw));
+    const pc = await cloud("PUT", "/api/fitness/profile", { token: C1, body: { coachNote: "з хмари" } });
+    const lp = await local("GET", "/api/fitness/profile", { token: L1 });
+    check("local форма: зміни з хмари видно локально", pc.status === 200 && lp.status === 200 && lp.data.coachNote === "з хмари", desc(lp));
+    const ls = await local("GET", "/api/fitness/summary", { token: L1 });
+    check("local форма: summary", ls.status === 200 && ls.data.tests?.pullups === 6, desc(ls));
+
+    // Ізоляція: другий користувач не бачить і не змінює чужого
+    const d2 = await local("GET", "/api/fitness/days", { token: L2 });
+    check("local форма: чужі показники не видно", d2.status === 200 && !d2.data.some((x) => x.note === "з локального"), desc(d2));
+    check("local форма: чужі тренування не видно", !(await local("GET", "/api/fitness/workouts", { token: L2 })).data?.some?.((x) => x._id === w.data?._id));
+    check("local форма: чуже тренування PUT 404", (await local("PUT", `/api/fitness/workouts/${w.data?._id}`, { token: L2, body: { date: "2026-12-25" } })).status === 404);
+    check("local форма: чуже тренування DELETE 404", (await local("DELETE", `/api/fitness/workouts/${w.data?._id}`, { token: L2 })).status === 404);
+    check("local форма: x-hub-user-id від клієнта не підміняє користувача",
+      !(await local("GET", "/api/fitness/days", { token: L2, headers: { "x-hub-user-id": String(me1.data?._id), "x-sync-secret": SYNC_SECRET } })).data?.some?.((x) => x.note === "з локального"));
+    check("local форма: хмарний токен (мобільний) теж працює через local", (await local("GET", "/api/fitness/profile", { token: C1 })).data?.coachNote === "з хмари");
+
+    // Синхронізація створює локальних користувачів заново (нові _id) — старий локальний токен не ламається
+    const tr = await local("POST", "/api/sync/trigger");
+    check("local форма: після повторної синхронізації старий токен працює", tr.status === 200 && (await local("GET", "/api/fitness/profile", { token: L1 })).data?.coachNote === "з хмари", desc(tr));
+
+    // Довірений доступ у хмарі: лише правильний секрет і наявний користувач, лише /api/fitness
+    const uid1 = String(me1.data?._id);
+    check("cloud форма: x-sync-secret без x-hub-user-id 401", (await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": SYNC_SECRET } })).status === 401);
+    check("cloud форма: неправильний x-sync-secret 401", (await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": "wrong", "x-hub-user-id": uid1 } })).status === 401);
+    check("cloud форма: порожній x-sync-secret 401", (await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": "", "x-hub-user-id": uid1 } })).status === 401);
+    check("cloud форма: неправильний секрет + дійсний JWT 401 (секрет перевіряється першим)", (await cloud("GET", "/api/fitness/profile", { token: C2, headers: { "x-sync-secret": "wrong" } })).status === 401);
+    check("cloud форма: неіснуючий користувач 401", (await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": "000000000000000000000000" } })).status === 401);
+    check("cloud форма: кривий x-hub-user-id 401", (await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": "{\"$ne\":null}" } })).status === 401);
+    const ok = await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": uid1 } });
+    check("cloud форма: секрет + id → дані саме цього користувача", ok.status === 200 && ok.data.coachNote === "з хмари", desc(ok));
+    check("cloud: x-sync-secret не відкриває інші модулі", (await cloud("GET", "/api/tasks", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": uid1 } })).status === 401);
+  });
 }
 
 async function waitService(base, path, ms = 60000) {
