@@ -1,13 +1,42 @@
-import { useState, useEffect } from "react";
-import { IS_LOCAL, VERSION, IMMICH_URL, FILEBROWSER_URL, HA_URL, LEARNING_URL, GIT_URL, CLOUD_URL } from "../config";
+import { useState, useEffect, useRef } from "react";
+import { IS_LOCAL, VERSION, IMMICH_URL, FILEBROWSER_URL, HA_URL, LEARNING_URL, GIT_URL } from "../config";
 import { useAuthStore } from "../store/useAuthStore";
 import { api } from "../services/api";
 import { useFontScale } from "../hooks/useFontScale";
 
+// Розміри шрифту в хедері задано у px (text-[..]), щоб перемикач масштабу (A/A+/A++)
+// не розпирав навігацію: він збільшує лише text-xs/sm/… у вмісті сторінок.
+
+// ── Розділи ───────────────────────────────────────────────────────────────────
+const LOCAL_MAIN = [
+  { key: "kanban",    href: "/kanban",    icon: "📋", label: "Канбан" },
+  { key: "map",       href: "/map",       icon: "📍", label: "Трекінг" },
+  { key: "chat",      href: "/chat",      icon: "💬", label: "Чат" },
+  { key: "fitness",   href: "/fitness",   icon: "💪", label: "Форма" },
+  { key: "ha",        href: "/ha",        icon: "🏡", label: "Дім" },
+  { key: "knowledge", href: "/knowledge", icon: "📚", label: "Знання" },
+];
+const CLOUD_MAIN = [
+  { key: "map",     href: "/",        icon: "📍", label: "Трекінг" },
+  { key: "kanban",  href: "/kanban",  icon: "📋", label: "Канбан" },
+  { key: "chat",    href: "/chat",    icon: "💬", label: "Чат" },
+  { key: "fitness", href: "/fitness", icon: "💪", label: "Форма" },
+];
+// Зовнішні сервіси — лише локально; відкриваються в новій вкладці.
+const localServices = () => [
+  { href: IMMICH_URL,      icon: "🖼", label: "Фото",       hint: "Immich" },
+  { href: FILEBROWSER_URL, icon: "📁", label: "Файли",      hint: "File Browser" },
+  { href: HA_URL,          icon: "⚙️", label: "HA",         hint: "Home Assistant" },
+  { href: GIT_URL,         icon: "🌿", label: "Git",        hint: "Forgejo" },
+  { href: LEARNING_URL,    icon: "🎓", label: "Навчання",   hint: "Тренажер" },
+  { href: "/myway/",       icon: "🎮", label: "WIKI MyWay", hint: "Вікі гри" },
+];
+
+// ── Дрібні складники ──────────────────────────────────────────────────────────
 function FontScaleSwitcher() {
   const [scale, setScale] = useFontScale();
   return (
-    <div className="flex items-center gap-0.5 mx-1 sm:mx-2">
+    <div className="flex items-center gap-1">
       {[
         { v: 1,   label: "A",   title: "Нормальний шрифт" },
         { v: 1.5, label: "A+",  title: "Середній шрифт" },
@@ -17,11 +46,8 @@ function FontScaleSwitcher() {
           key={v}
           title={title}
           onClick={() => setScale(v)}
-          style={{ fontSize: "11px", lineHeight: 1 }}
-          className={`px-1.5 py-1 rounded transition whitespace-nowrap ${
-            scale === v
-              ? "bg-blue-600 text-white"
-              : "text-gray-400 hover:text-white hover:bg-gray-700"
+          className={`text-[12px] leading-none px-2 py-1.5 rounded transition whitespace-nowrap ${
+            scale === v ? "bg-blue-600 text-white" : "bg-gray-700/60 text-gray-300 hover:text-white hover:bg-gray-600"
           }`}
         >
           {label}
@@ -55,11 +81,11 @@ function VerificationBanner() {
   }
 
   return (
-    <div className="bg-yellow-900/80 border-b border-yellow-700 px-4 py-2 flex items-center justify-between text-sm">
+    <div className="bg-yellow-900/80 border-b border-yellow-700 px-4 py-2 flex items-center justify-between gap-3 text-sm">
       <span className="text-yellow-200">
         ⚠️ Підтвердіть email — у вас є 12 годин з моменту реєстрації
       </span>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 flex-shrink-0">
         {sent
           ? <span className="text-green-400 text-xs">✓ Лист надіслано</span>
           : <button onClick={resend} disabled={sending} className="text-yellow-300 hover:text-yellow-100 text-xs underline disabled:opacity-50">
@@ -72,81 +98,215 @@ function VerificationBanner() {
   );
 }
 
+/** Закриття випадного меню кліком поза ним або Escape. */
+function useDismiss(open, setOpen) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("touchstart", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("touchstart", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, setOpen]);
+  return ref;
+}
+
+function ServiceGrid({ services, onPick }) {
+  return (
+    <div className="grid grid-cols-3 gap-1">
+      {services.map((s) => (
+        <a key={s.label} href={s.href} target="_blank" rel="noreferrer" onClick={onPick} title={s.hint}
+          className="flex flex-col items-center justify-center gap-1 rounded-lg py-3 px-1 hover:bg-gray-700 transition text-center">
+          <span className="text-[24px] leading-none">{s.icon}</span>
+          <span className="text-[12px] leading-tight text-gray-200">{s.label}</span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+const menuPanel = "absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-xl shadow-2xl z-50";
+const menuItem = "flex items-center gap-3 px-3 py-2 rounded-lg text-[14px] text-gray-200 hover:bg-gray-700 transition";
+const iconBtn = (open) =>
+  `h-9 min-w-9 px-2 rounded-lg flex items-center justify-center transition ${open ? "bg-gray-700 text-white" : "text-gray-300 hover:text-white hover:bg-gray-700"}`;
+
+function userInitial(user) {
+  const s = (user?.name || user?.email || "?").trim();
+  return s.charAt(0).toUpperCase();
+}
+
 /**
  * Єдиний хедер для всього додатку.
  *
  * Props:
  *   activePage   — "kanban" | "map" | "ha" | "chat" | "knowledge" | "fitness" | "admin" | "profile"
- *   isAdmin      — bool  (cloud: з store; local: з store)
- *   constrained  — bool — обмежити ширину до 1024px
+ *   constrained  — не використовується (лишено для сумісності; хедер завжди max 1400px)
+ *
+ * Будова: лого · основні розділи (на вузьких екранах — у бургер-меню) ·
+ * «запускач» зовнішніх сервісів (лише локально) · меню користувача
+ * (версія, розмір шрифту, Профіль, Адмін, Вийти).
  */
-export default function AppHeader({ activePage, constrained = false }) {
+export default function AppHeader({ activePage }) {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const isAdmin = user?.role === "admin";
 
-  const navLink = (isActive) =>
-    `px-2 sm:px-4 h-full text-xs sm:text-sm border-b-2 flex items-center transition whitespace-nowrap ${
-      isActive ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"
-    }`;
-  const inactiveLink = `px-2 sm:px-4 h-full text-xs sm:text-sm border-b-2 border-transparent flex items-center transition text-gray-400 hover:text-white`;
-  // Хедер завжди по центру, max 1400px — як ширина контенту Канбану
-  const innerCls = "max-w-[1400px] mx-auto w-full flex items-center h-12 px-3 sm:px-4";
+  const main = IS_LOCAL ? LOCAL_MAIN : CLOUD_MAIN;
+  const services = IS_LOCAL ? localServices() : [];
+  const homeHref = IS_LOCAL ? "/kanban" : "/";
+  // Локально 6 розділів — у ряд лише від lg; у хмарі 4 — від md.
+  const bp = IS_LOCAL
+    ? { show: "hidden lg:flex", hide: "lg:hidden" }
+    : { show: "hidden md:flex", hide: "md:hidden" };
 
-  // ── Локальний режим ──────────────────────────────────────────
-  if (IS_LOCAL) {
-    return (
-      <header className="bg-gray-800 border-b border-gray-700 flex-shrink-0">
-        <div className={innerCls}>
-          <a href="/kanban" className="font-bold text-white mr-3 sm:mr-6 text-sm whitespace-nowrap">🏠 <span className="hidden sm:inline">Home Hub</span></a>
-          <nav className="flex flex-1 h-full">
-            <a href={LEARNING_URL} target="_blank" rel="noreferrer" className={inactiveLink}>🎓 <span className="hidden sm:inline">Навчання</span></a>
-            <a href="/myway/" target="_blank" rel="noreferrer" className={inactiveLink}>🎮 <span className="hidden sm:inline">WIKI MyWay</span></a>
-            <a href="/kanban" className={navLink(activePage === "kanban")}>Канбан</a>
-            <a href="/map"    className={navLink(activePage === "map")}>Трекінг</a>
-            <a href="/chat"   className={navLink(activePage === "chat")}>💬 Чат</a>
-            <a href="/knowledge" className={navLink(activePage === "knowledge")}>📚 <span className="hidden sm:inline">Знання</span></a>
-            {/* «Форма» живе в хмарі (дані й AI-агент там) — локальний веб відкриває хмарну сторінку */}
-            <a href={`${CLOUD_URL}/fitness`} target="_blank" rel="noreferrer" className={inactiveLink}>💪 <span className="hidden sm:inline">Форма</span></a>
-            {isAdmin && <a href="/admin" className={navLink(activePage === "admin")}>Адмін</a>}
-          </nav>
-          <a href="/ha" className={navLink(activePage === "ha")}>🏡 <span className="hidden sm:inline">Дім</span></a>
-          <a href={IMMICH_URL} target="_blank" rel="noreferrer" className={inactiveLink + " hidden md:flex"}>🖼 Фото</a>
-          <a href={FILEBROWSER_URL} target="_blank" rel="noreferrer" className={inactiveLink + " hidden md:flex"}>📁 Файли</a>
-          <a href={HA_URL} target="_blank" rel="noreferrer" className={inactiveLink + " hidden md:flex"}>⚙️ HA</a>
-          <a href={GIT_URL} target="_blank" rel="noreferrer" className={inactiveLink + " hidden md:flex"}>🌿 Git</a>
-          <span className="text-gray-600 text-xs font-mono mx-2 whitespace-nowrap hidden md:inline">{VERSION}</span>
-          <FontScaleSwitcher />
-          <button onClick={logout} className="text-gray-400 hover:text-white text-xs sm:text-sm px-2 sm:px-3 transition whitespace-nowrap">
-            Вийти
-          </button>
-        </div>
-      </header>
-    );
-  }
+  const [appsOpen, setAppsOpen] = useState(false);
+  const [userOpen, setUserOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const appsRef = useDismiss(appsOpen, setAppsOpen);
+  const userRef = useDismiss(userOpen, setUserOpen);
 
-  // ── Хмарний режим ────────────────────────────────────────────
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e) => { if (e.key === "Escape") setDrawerOpen(false); };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [drawerOpen]);
+
+  const current = main.find((m) => m.key === activePage)
+    || (activePage === "admin" && { icon: "🛠", label: "Адмін" })
+    || (activePage === "profile" && { icon: "👤", label: "Профіль" })
+    || null;
+
+  const accountLinks = [
+    !IS_LOCAL && { key: "profile", href: "/profile", icon: "👤", label: "Профіль" },
+    isAdmin && { key: "admin", href: "/admin", icon: "🛠", label: "Адмін" },
+  ].filter(Boolean);
+
   return (
-    <header className="bg-gray-800 border-b border-gray-700 flex-shrink-0">
-      <VerificationBanner />
-      <div className={innerCls}>
-        <a href="/" className="font-bold text-white mr-3 sm:mr-6 text-sm whitespace-nowrap">🏠 Home Hub</a>
-        <nav className="flex flex-1 h-full">
-          <a href="/"        className={navLink(activePage === "map")}>Трекінг</a>
-          <a href="/kanban"  className={navLink(activePage === "kanban")}>📋 Канбан</a>
-          <a href="/chat"    className={navLink(activePage === "chat")}>💬 Чат</a>
-          <a href="/fitness" className={navLink(activePage === "fitness")}>💪 Форма</a>
-          {isAdmin && (
-            <a href="/admin" className={navLink(activePage === "admin")}>Адмін</a>
-          )}
-          <a href="/profile" className={navLink(activePage === "profile")}>👤 Профіль</a>
+    <header className="bg-gray-800 border-b border-gray-700 flex-shrink-0 relative z-40">
+      {!IS_LOCAL && <VerificationBanner />}
+      <div className="max-w-[1400px] mx-auto w-full flex items-center h-12 px-2 sm:px-4 gap-1">
+        {/* Бургер — лише на вузьких екранах */}
+        <button className={`${iconBtn(drawerOpen)} ${bp.hide} text-[20px]`} onClick={() => setDrawerOpen(true)} aria-label="Меню" title="Меню">☰</button>
+
+        <a href={homeHref} className="font-bold text-white text-[15px] whitespace-nowrap flex items-center gap-1.5 mr-2 lg:mr-4">
+          <span>🏠</span><span className={current ? "hidden sm:inline" : ""}>Home Hub</span>
+        </a>
+
+        {/* Назва поточного розділу на вузьких екранах */}
+        {current && (
+          <span className={`${bp.hide} text-white text-[15px] whitespace-nowrap truncate`}>
+            <span className="text-gray-500 hidden sm:inline mr-1.5">/</span>{current.icon} {current.label}
+          </span>
+        )}
+
+        {/* Основні розділи */}
+        <nav className={`${bp.show} h-full items-stretch`}>
+          {main.map((m) => {
+            const active = activePage === m.key;
+            return (
+              <a key={m.key} href={m.href}
+                className={`px-3 xl:px-4 text-[14px] border-b-2 flex items-center gap-1.5 transition whitespace-nowrap ${
+                  active ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"
+                }`}>
+                <span className="text-[15px]">{m.icon}</span>{m.label}
+              </a>
+            );
+          })}
         </nav>
-        <span className="text-gray-600 text-xs font-mono mx-2 whitespace-nowrap hidden md:inline">{VERSION}</span>
-        <FontScaleSwitcher />
-        <button onClick={logout} className="text-gray-400 hover:text-white text-xs sm:text-sm px-2 sm:px-3 transition whitespace-nowrap">
-          Вийти
-        </button>
+
+        <div className="flex-1" />
+
+        {/* Запускач зовнішніх сервісів */}
+        {services.length > 0 && (
+          <div ref={appsRef} className="relative hidden sm:block">
+            <button className={iconBtn(appsOpen)} onClick={() => { setAppsOpen(!appsOpen); setUserOpen(false); }} title="Сервіси" aria-label="Сервіси">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+                {[0, 7, 14].flatMap((y) => [0, 7, 14].map((x) => <rect key={`${x}-${y}`} x={x} y={y} width="4" height="4" rx="1" />))}
+              </svg>
+            </button>
+            {appsOpen && (
+              <div className={`${menuPanel} w-72 p-2`}>
+                <div className="text-[11px] uppercase tracking-wide text-gray-500 px-2 pt-1 pb-2">Сервіси</div>
+                <ServiceGrid services={services} onPick={() => setAppsOpen(false)} />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Меню користувача */}
+        <div ref={userRef} className="relative">
+          <button className={`${iconBtn(userOpen)} gap-1.5`} onClick={() => { setUserOpen(!userOpen); setAppsOpen(false); }} title="Акаунт" aria-label="Акаунт">
+            <span className={`w-7 h-7 rounded-full flex items-center justify-center text-[13px] font-bold text-white ${
+              activePage === "admin" || activePage === "profile" ? "bg-blue-500 ring-2 ring-blue-300/50" : "bg-blue-600"}`}>{userInitial(user)}</span>
+            <span className="text-[10px] text-gray-400 hidden sm:inline">▼</span>
+          </button>
+          {userOpen && (
+            <div className={`${menuPanel} w-64 p-2`}>
+              {(user?.name || user?.email) && (
+                <div className="px-3 py-2 border-b border-gray-700 mb-1">
+                  {user?.name && <div className="text-white text-[14px] font-medium truncate">{user.name}</div>}
+                  {user?.email && <div className="text-gray-400 text-[12px] truncate">{user.email}</div>}
+                </div>
+              )}
+              {accountLinks.map((l) => (
+                <a key={l.key} href={l.href} className={`${menuItem} ${activePage === l.key ? "bg-gray-700/60 text-white" : ""}`}>
+                  <span className="w-5 text-center">{l.icon}</span>{l.label}
+                </a>
+              ))}
+              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-gray-400 text-[13px]">Шрифт</span>
+                <FontScaleSwitcher />
+              </div>
+              <button onClick={logout} className={`${menuItem} w-full text-left text-red-300`}>
+                <span className="w-5 text-center">🚪</span>Вийти
+              </button>
+              <div className="px-3 pt-2 mt-1 border-t border-gray-700 text-gray-500 text-[11px] font-mono">{VERSION}</div>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Висувне меню для телефона */}
+      {drawerOpen && (
+        <div className={`fixed inset-0 z-50 ${bp.hide}`}>
+          <div className="absolute inset-0 bg-black/60" onClick={() => setDrawerOpen(false)} />
+          <aside className="absolute left-0 top-0 bottom-0 w-[82%] max-w-[320px] bg-gray-800 border-r border-gray-700 shadow-2xl flex flex-col overflow-y-auto">
+            <div className="flex items-center h-12 px-3 border-b border-gray-700">
+              <a href={homeHref} className="font-bold text-white text-[15px] flex-1">🏠 Home Hub</a>
+              <button className={iconBtn(false) + " text-[18px]"} onClick={() => setDrawerOpen(false)} aria-label="Закрити">✕</button>
+            </div>
+            <nav className="p-2 flex flex-col gap-0.5">
+              {main.map((m) => {
+                const active = activePage === m.key;
+                return (
+                  <a key={m.key} href={m.href}
+                    className={`flex items-center gap-3 px-3 py-3 rounded-lg text-[16px] transition ${
+                      active ? "bg-blue-600/20 text-white border-l-4 border-blue-500 pl-2" : "text-gray-300 hover:bg-gray-700"
+                    }`}>
+                    <span className="w-6 text-center text-[18px]">{m.icon}</span>{m.label}
+                  </a>
+                );
+              })}
+            </nav>
+            {services.length > 0 && (
+              <div className="px-2 pb-2">
+                <div className="text-[11px] uppercase tracking-wide text-gray-500 px-3 pt-2 pb-1 border-t border-gray-700">Сервіси</div>
+                <ServiceGrid services={services} onPick={() => setDrawerOpen(false)} />
+              </div>
+            )}
+            <div className="mt-auto p-3 border-t border-gray-700 text-gray-500 text-[11px] font-mono">{VERSION}</div>
+          </aside>
+        </div>
+      )}
     </header>
   );
 }

@@ -41,40 +41,77 @@ function warnings(day) {
 }
 
 // ── Сьогодні ────────────────────────────────────────────────────────────────
+// Групи полів «Показники дня»: раніше 16 полів підряд — тепер 4 смислові блоки.
+const METRIC_GROUPS = [
+  { key: "morning", title: "🌅 Ранок", hint: "натще, після туалету", fields: [
+    ["weight", "Вага, кг", "0.1"], ["bpSys", "Тиск верх."], ["bpDia", "Тиск ниж."], ["restingHr", "Пульс спокою"]],
+    checks: [["morningDone", "Ранкова зарядка"]] },
+  { key: "feel", title: "🩺 Самопочуття", hint: "0 — немає, 10 — дуже сильно", fields: [
+    ["knee", "Коліно 0–10"], ["back", "Поперек 0–10"], ["stomach", "Шлунок 0–10"], ["doms", "Крепатура 0–10"], ["energy", "Енергія 1–5"]],
+    checks: [["kneeSwelling", "Набряк коліна"], ["backRadiates", "Поперек віддає в ногу"]] },
+  { key: "day", title: "👣 День", fields: [["steps", "Кроки"], ["sleepH", "Сон, год", "0.1"], ["waterL", "Вода, л", "0.1"]] },
+  { key: "girth", title: "📐 Обхвати", hint: "раз на тиждень, у неділю", collapsible: true, fields: [
+    ["waist", "Талія, см", "0.5"], ["chest", "Груди, см", "0.5"], ["thigh", "Стегно, см", "0.5"], ["biceps", "Біцепс, см", "0.5"]] },
+];
+const isSunday = (d) => new Date(d + "T12:00:00Z").getUTCDay() === 0;
+
 function DayMetrics({ date, day, onSaved }) {
   const empty = { weight: "", bpSys: "", bpDia: "", restingHr: "", steps: "", sleepH: "", waterL: "", waist: "", chest: "", thigh: "", biceps: "",
     knee: "", back: "", stomach: "", doms: "", energy: "", kneeSwelling: false, backRadiates: false, morningDone: false, note: "" };
   const [f, setF] = useState(empty);
   const [msg, setMsg] = useState(null);
+  const [girthOpen, setGirthOpen] = useState(false);
   useEffect(() => {
     const x = { ...empty };
     for (const k of Object.keys(empty)) if (day?.[k] != null) x[k] = day[k];
     setF(x);
+    setMsg(null);
+    // Обхвати розгорнуто в неділю або коли на цю дату вони вже є
+    setGirthOpen(isSunday(date) || ["waist", "chest", "thigh", "biceps"].some((k) => day?.[k] != null));
   }, [day, date]); // eslint-disable-line
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   async function save() {
     const body = {};
     for (const [k, v] of Object.entries(f)) body[k] = typeof v === "boolean" || k === "note" ? v : numOrNull(v);
-    try { onSaved(await api.fitSaveDay(date, body)); setMsg({ ok: true, text: "Збережено" }); }
+    try { onSaved(await api.fitSaveDay(date, body)); setMsg({ ok: true, text: "✓ Збережено" }); }
     catch (e) { setMsg({ ok: false, text: e.message }); }
   }
-  const num = (k, label, step = "1") => (
-    <Field label={label}><input type="number" step={step} inputMode="decimal" value={f[k]} onChange={set(k)} className={inputCls} /></Field>
-  );
+  const filled = (g) => g.fields.filter(([k]) => f[k] !== "" && f[k] != null).length;
   return (
     <div className={card}>
-      <h3 className="text-white font-semibold mb-3">📏 Показники й самопочуття</h3>
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-        {num("weight", "Вага, кг", "0.1")}{num("bpSys", "Тиск верх.")}{num("bpDia", "Тиск ниж.")}
-        {num("restingHr", "Пульс спокою")}{num("steps", "Кроки")}{num("sleepH", "Сон, год", "0.1")}
-        {num("waterL", "Вода, л", "0.1")}{num("waist", "Талія, см", "0.5")}{num("chest", "Груди, см", "0.5")}
-        {num("thigh", "Стегно, см", "0.5")}{num("biceps", "Біцепс, см", "0.5")}{num("energy", "Енергія 1–5")}
-        {num("knee", "Коліно 0–10")}{num("back", "Поперек 0–10")}{num("stomach", "Шлунок 0–10")}{num("doms", "Крепатура 0–10")}
-      </div>
-      <div className="flex flex-wrap gap-4 mt-3 text-sm text-gray-300">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.morningDone} onChange={set("morningDone")} /> Ранкова зарядка</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.kneeSwelling} onChange={set("kneeSwelling")} /> Набряк коліна</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.backRadiates} onChange={set("backRadiates")} /> Поперек віддає в ногу</label>
+      <h3 className="text-white text-base font-semibold mb-3">📏 Показники дня</h3>
+      <div className="flex flex-col gap-3">
+        {METRIC_GROUPS.map((g) => {
+          const open = !g.collapsible || girthOpen;
+          return (
+            <section key={g.key} className="bg-gray-900/40 border border-gray-700/70 rounded-lg p-3">
+              <button type="button" disabled={!g.collapsible} onClick={() => setGirthOpen(!girthOpen)}
+                className="w-full flex items-baseline gap-2 text-left disabled:cursor-default">
+                <span className="text-gray-200 text-sm font-medium whitespace-nowrap flex-shrink-0">{g.title}</span>
+                {g.hint && <span className="text-gray-500 text-xs truncate hidden sm:inline">{g.hint}</span>}
+                <span className="flex-1" />
+                <span className="text-gray-500 text-xs whitespace-nowrap">{filled(g)}/{g.fields.length}</span>
+                {g.collapsible && <span className="text-gray-400 text-xs">{open ? "▲" : "▼"}</span>}
+              </button>
+              {open && (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 mt-2">
+                    {g.fields.map(([k, label, step = "1"]) => (
+                      <Field key={k} label={label}><input type="number" step={step} inputMode="decimal" value={f[k]} onChange={set(k)} className={inputCls} /></Field>
+                    ))}
+                  </div>
+                  {g.checks && (
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-gray-300">
+                      {g.checks.map(([k, label]) => (
+                        <label key={k} className="flex items-center gap-2"><input type="checkbox" className="w-4 h-4" checked={!!f[k]} onChange={set(k)} /> {label}</label>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          );
+        })}
       </div>
       <Field label="Нотатка" className="mt-3"><input value={f.note} onChange={set("note")} className={inputCls} /></Field>
       <div className="flex items-center gap-3 mt-3">
@@ -132,12 +169,14 @@ function TodayTab({ library, onLog, onTimer, reloadKey }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <button className={btnGhost} onClick={() => setDate(shiftDate(date, -1))}>←</button>
-        <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className={inputCls.replace("w-full", "w-40")} />
-        <button className={btnGhost} onClick={() => setDate(shiftDate(date, 1))}>→</button>
-        {date !== kyivToday() && <button className={btnGhost} onClick={() => setDate(kyivToday())}>Сьогодні</button>}
-        <span className="text-gray-400 text-sm ml-2">{fmtDate(date)}{plan ? (date < plan.startsOn ? ` · до старту програми (${plan.startsOn.slice(8)}.${plan.startsOn.slice(5, 7)})` : ` · ${plan.phase}, тиждень ${plan.week}`) : ""}</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex items-center gap-1.5">
+          <button className={btnGhost} onClick={() => setDate(shiftDate(date, -1))} aria-label="Попередній день">←</button>
+          <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className={inputCls.replace("w-full", "w-40")} />
+          <button className={btnGhost} onClick={() => setDate(shiftDate(date, 1))} aria-label="Наступний день">→</button>
+          {date !== kyivToday() && <button className={btnGhost} onClick={() => setDate(kyivToday())}>Сьогодні</button>}
+        </div>
+        <span className="text-gray-400 text-sm">{fmtDate(date)}{plan ? (date < plan.startsOn ? ` · до старту програми (${plan.startsOn.slice(8)}.${plan.startsOn.slice(5, 7)})` : ` · ${plan.phase}, тиждень ${plan.week}`) : ""}</span>
       </div>
       <Err text={err} />
       {plan && (
@@ -156,20 +195,41 @@ function TodayTab({ library, onLog, onTimer, reloadKey }) {
               <OverrideEditor date={date} library={library} plan={plan} onDone={(p) => { setEdit(false); if (p) setPlan(p); }} />
             )}
           </div>
-          <div className={card}>
-            <h3 className="text-white font-semibold mb-2">☀️ Щоденний мінімум</h3>
-            <ol className="list-decimal ml-5 text-sm text-gray-300">{plan.daily.morning.map((m) => <li key={m}>{m}</li>)}</ol>
-            <p className="text-sm text-gray-300 mt-2">👣 Кроки: ≥ {plan.daily.stepsGoal.toLocaleString("uk-UA")}{plan.day?.steps != null && <span className={plan.day.steps >= plan.daily.stepsGoal ? " text-green-400" : " text-amber-300"}> · є {plan.day.steps.toLocaleString("uk-UA")}</span>}</p>
-            <p className="text-sm text-gray-300 mt-1">📋 Заміри: {plan.daily.measure.join("; ")}</p>
-          </div>
+          <DailyMinimum plan={plan} />
           <DayMetrics date={date} day={plan.day} onSaved={(d) => setPlan({ ...plan, day: d })} />
           {plan.done.length > 0 && (
             <div className={card}>
-              <h3 className="text-white font-semibold mb-2">✅ Виконано</h3>
+              <h3 className="text-white text-base font-semibold mb-2">✅ Виконано</h3>
               {plan.done.map((w) => <WorkoutLine key={w._id} w={w} />)}
             </div>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+// Щоденний мінімум: згорнуто, коли зарядку вже відмічено, — щоб не займав екран.
+function DailyMinimum({ plan }) {
+  const done = !!plan.day?.morningDone;
+  const [open, setOpen] = useState(!done);
+  useEffect(() => { setOpen(!done); }, [done]);
+  const steps = plan.day?.steps;
+  return (
+    <div className={card}>
+      <button type="button" className="w-full flex items-center gap-2 text-left" onClick={() => setOpen(!open)}>
+        <h3 className="text-white text-base font-semibold">☀️ Щоденний мінімум</h3>
+        {done && <span className="text-green-400 text-xs whitespace-nowrap">✓ зарядка</span>}
+        {steps != null && <span className={`text-xs whitespace-nowrap ${steps >= plan.daily.stepsGoal ? "text-green-400" : "text-amber-300"}`}>👣 {steps.toLocaleString("uk-UA")}</span>}
+        <span className="flex-1" />
+        <span className="text-gray-400 text-xs">{open ? "▲" : "▼"}</span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          <ol className="list-decimal ml-5 text-sm text-gray-300">{plan.daily.morning.map((m) => <li key={m}>{m}</li>)}</ol>
+          <p className="text-sm text-gray-300 mt-2">👣 Кроки: ≥ {plan.daily.stepsGoal.toLocaleString("uk-UA")}{steps != null && <span className={steps >= plan.daily.stepsGoal ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}</p>
+          <p className="text-sm text-gray-300 mt-1">📋 Заміри: {plan.daily.measure.join("; ")}</p>
+        </div>
       )}
     </div>
   );
@@ -340,7 +400,7 @@ function JournalTab({ onEdit, reloadKey, onChanged }) {
   return (
     <div className={card}>
       <div className="flex items-center mb-2">
-        <h3 className="text-white font-semibold flex-1">📒 Журнал тренувань</h3>
+        <h3 className="text-white text-base font-semibold flex-1">📒 Журнал тренувань</h3>
         <button className={btn} onClick={() => onEdit({ date: kyivToday(), type: "other" })}>+ Нове</button>
       </div>
       <Err text={err} />
@@ -406,10 +466,23 @@ function ProgressTab({ reloadKey }) {
   if (err) return <Err text={err} />;
   if (!s) return <p className="text-gray-400">Завантаження...</p>;
   const { goals: g, baseline: b, current: c, tests: t, progress: p, series } = s;
+  const charts = [
+    ["Вага", { series: series.weight, goal: g.weight, unit: " кг" }],
+    ["Талія", { series: series.waist, goal: g.waist, unit: " см" }],
+    ["Пульс у спокої", { series: series.restingHr, goal: g.restingHr }],
+    ["Тиск (верх. / ниж.)", { series: series.bpSys, series2: series.bpDia }],
+    ["Підтягування (тести)", { series: series.pullups, goal: g.pullups }],
+    ["Відтискання (тести)", { series: series.pushups, goal: g.pushups }],
+    ["Планка (тести), с", { series: series.plankSec }],
+    ["50 бурпі, с (менше — краще)", { series: series.burpeesSec }],
+    ["Кроки", { series: series.steps }],
+    ["Сон, год", { series: series.sleepH }],
+    ["Коліно / поперек 0–10", { series: series.knee, series2: series.back }],
+  ].map(([title, props]) => ({ title, props, has: (props.series?.length || 0) + (props.series2?.length || 0) > 0 }));
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <GoalBar label="Вага (середня за 7 днів)" cur={c.weight7} goal={g.weight} start={b.weight} p={p.weight} unit=" кг" />
+        <GoalBar label="Вага (сер. за 7 днів)" cur={c.weight7} goal={g.weight} start={b.weight} p={p.weight} unit=" кг" />
         <GoalBar label="Талія" cur={c.waist} goal={g.waist} start={b.waist} p={p.waist} unit=" см" />
         <GoalBar label="Підтягування (тест)" cur={t.pullups} goal={g.pullups} start={b.pullups} p={p.pullups} unit="" />
         <GoalBar label="Відтискання (тест)" cur={t.pushups} goal={g.pushups} start={b.pushups} p={p.pushups} unit="" />
@@ -422,19 +495,13 @@ function ProgressTab({ reloadKey }) {
         {" · "}<button className="text-blue-400 underline" onClick={() => setEditGoals(!editGoals)}>цілі й старт</button>
       </div>
       {editGoals && <GoalsEditor s={s} onSaved={() => { setEditGoals(false); load(); }} />}
+      {/* Графіки без даних не малюємо — лише перелік, щоб не займали екран порожніми картками */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-        <LineChart title="Вага" series={series.weight} goal={g.weight} unit=" кг" />
-        <LineChart title="Талія" series={series.waist} goal={g.waist} unit=" см" />
-        <LineChart title="Пульс у спокої" series={series.restingHr} goal={g.restingHr} />
-        <LineChart title="Тиск (верх. / ниж.)" series={series.bpSys} series2={series.bpDia} />
-        <LineChart title="Підтягування (тести)" series={series.pullups} goal={g.pullups} />
-        <LineChart title="Відтискання (тести)" series={series.pushups} goal={g.pushups} />
-        <LineChart title="Планка (тести), с" series={series.plankSec} />
-        <LineChart title="50 бурпі, с (менше — краще)" series={series.burpeesSec} />
-        <LineChart title="Кроки" series={series.steps} />
-        <LineChart title="Сон, год" series={series.sleepH} />
-        <LineChart title="Коліно / поперек 0–10" series={series.knee} series2={series.back} />
+        {charts.filter((c) => c.has).map((c) => <LineChart key={c.title} {...c.props} title={c.title} />)}
       </div>
+      {charts.some((c) => !c.has) && (
+        <p className="text-gray-500 text-xs">Ще немає даних: {charts.filter((c) => !c.has).map((c) => c.title).join(" · ")}</p>
+      )}
     </div>
   );
 }
@@ -630,19 +697,19 @@ function InfoTab({ library }) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
       <div className={card}>
-        <h3 className="text-white font-semibold mb-2">❤️ Пульсові зони (макс ≈ 175)</h3>
+        <h3 className="text-white text-base font-semibold mb-2">❤️ Пульсові зони (макс ≈ 175)</h3>
         <table className="text-sm w-full">
           <tbody>{library.zones.map((z) => <tr key={z.name} className="border-t border-gray-700"><td className="text-white py-1">{z.name}</td><td className="text-blue-300">{z.hr}</td><td className="text-gray-400">{z.use}</td></tr>)}</tbody>
         </table>
         <p className="text-red-300 text-xs mt-2">Пульс понад 160, запаморочення, біль у грудях → стоп.</p>
       </div>
       <div className={card}>
-        <h3 className="text-white font-semibold mb-2">⛔ Стоп-сигнали</h3>
+        <h3 className="text-white text-base font-semibold mb-2">⛔ Стоп-сигнали</h3>
         {library.safety.map((s) => <div key={s.signal} className="text-sm border-t border-gray-700 py-1"><div className="text-red-300">{s.signal}</div><div className="text-gray-300">{s.action}</div></div>)}
       </div>
       {library.info.map((b) => (
         <div key={b.title} className={card}>
-          <h3 className="text-white font-semibold mb-2">{b.title}</h3>
+          <h3 className="text-white text-base font-semibold mb-2">{b.title}</h3>
           <ul className="list-disc ml-5 text-sm text-gray-300">{b.items.map((i) => <li key={i}>{i}</li>)}</ul>
         </div>
       ))}
@@ -652,8 +719,8 @@ function InfoTab({ library }) {
 
 // ── Сторінка ─────────────────────────────────────────────────────────────────
 const TABS = [
-  ["today", "📅 Сьогодні"], ["journal", "📒 Журнал"], ["progress", "📈 Прогрес"],
-  ["library", "📚 Вправи"], ["timer", "⏱ Таймер"], ["info", "ℹ️ Інфо"],
+  ["today", "📅", "Сьогодні"], ["journal", "📒", "Журнал"], ["progress", "📈", "Прогрес"],
+  ["library", "📚", "Вправи"], ["timer", "⏱", "Таймер"], ["info", "ℹ️", "Інфо"],
 ];
 
 export default function FitnessPage() {
@@ -678,10 +745,15 @@ export default function FitnessPage() {
     <div className="min-h-screen bg-gray-900 flex flex-col">
       <AppHeader activePage="fitness" />
       <main className="max-w-[1400px] mx-auto w-full p-3 sm:p-4 flex flex-col gap-4">
-        <div className="flex flex-wrap gap-1 border-b border-gray-700">
-          {TABS.map(([k, label]) => (
+        {/* Вкладки: на телефоні — рівна сітка значків із підписами, на ширших — рядок */}
+        <div className="grid grid-cols-6 sm:flex sm:gap-1 border-b border-gray-700">
+          {TABS.map(([k, icon, label]) => (
             <button key={k} onClick={() => setTab(k)}
-              className={`px-3 py-2 text-sm border-b-2 -mb-px ${tab === k ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>{label}</button>
+              className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 border-b-2 -mb-px transition ${
+                tab === k ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>
+              <span className="text-[18px] sm:text-[15px] leading-none">{icon}</span>
+              <span className="text-[11px] sm:text-[14px] leading-tight whitespace-nowrap">{label}</span>
+            </button>
           ))}
         </div>
         <Err text={err} />
