@@ -109,6 +109,7 @@ export const api = {
   deleteTask: (id) => request(`/tasks/${id}`, { method: "DELETE" }),
   // Home Assistant
   haStates: () => request("/ha/states"),
+  haCameraToken: () => request("/ha/camera-token"),
   haService: (domain, service, data) =>
     request(`/ha/services/${domain}/${service}`, { method: "POST", body: JSON.stringify(data) }),
   haGetDashboard: () => request("/ha/dashboard"),

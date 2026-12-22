@@ -25,7 +25,7 @@ app.use("/api/users",    auth, require("./routes/users"));
 app.use("/api/backup",   auth, require("./routes/backup"));
 app.use("/api/push",     auth, require("./routes/push"));
 app.use("/api/tasks",    auth, require("./routes/tasks"));
-app.use("/api/ha",       auth, require("./routes/ha"));
+app.use("/api/ha",       require("./routes/ha").haAuth(auth), require("./routes/ha"));
 app.use("/api/chat",     auth, require("./routes/chat"));
 app.use("/api/agent",    auth, require("./routes/agent"));
 app.use("/api/kb",       auth, require("./routes/kb"));

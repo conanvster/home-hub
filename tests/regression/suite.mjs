@@ -616,6 +616,19 @@ async function localPhase() {
     const legacy = signJwt({ id: staleA, email: creds[0][0], role: "admin" });
     const lm = await local("GET", "/api/chat/messages?recipientId=" + id2, { token: legacy });
     check("local чат: стара сесія бачить свою переписку", lm.status === 200 && lm.data.some((m) => m.text === "старе-до-2"), desc(lm));
+
+    // 23.12.2026: <img> не надсилає Authorization → знімки камер з окремим токеном ?ct=
+    check("local камери: camera-token без входу 401", (await local("GET", "/api/ha/camera-token")).status === 401);
+    const ctr = await local("GET", "/api/ha/camera-token", { token: T });
+    const ct = ctr.data?.token;
+    check("local камери: camera-token з входом", ctr.status === 200 && !!ct, desc(ctr));
+    check("local камери: знімок без токенів 401", (await local("GET", "/api/ha/camera/camera.x")).status === 401);
+    check("local камери: кривий ct 401", (await local("GET", "/api/ha/camera/camera.x?ct=abc")).status === 401);
+    check("local камери: звичайний JWT як ct не діє", (await local("GET", "/api/ha/camera/camera.x?ct=" + encodeURIComponent(T))).status === 401);
+    check("local камери: ct не відкриває інші маршрути HA", (await local("GET", "/api/ha/states?ct=" + encodeURIComponent(ct))).status === 401);
+    check("local камери: ct не відкриває чужі сутності", (await local("GET", "/api/ha/camera/sensor.x?ct=" + encodeURIComponent(ct))).status === 401);
+    const shot = await local("GET", "/api/ha/camera/camera.x?ct=" + encodeURIComponent(ct));
+    check("local камери: дійсний ct проходить авторизацію (HA в тесті недосяжний)", shot.status !== 401 && shot.status !== 403, desc(shot));
   });
 
   // «Форма» на локальному сайті: локальний сервер проксіює /api/fitness у хмару

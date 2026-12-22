@@ -2,6 +2,14 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../services/api";
 import AppHeader from "../components/AppHeader";
 
+// <img> не надсилає заголовок Authorization — знімки камер ідуть з окремим токеном ?ct=
+// (GET /api/ha/camera-token, діє лише на камери; без нього камери були «Немає зображення»).
+let CAM_CT = "";
+const camQ = () => `ct=${encodeURIComponent(CAM_CT)}`;
+// Мертві пристрої не показуємо: недоступні, unknown і перемикачі недоступних камер (motionEye)
+const DEAD = ["unavailable", "unknown"];
+const isAlive = (st) => st && !DEAD.includes(st.state);
+
 // ── Утиліти ───────────────────────────────────────────────────
 const DEVICE_CLASS_ICON = {
   temperature:     "🌡️",
@@ -93,7 +101,7 @@ function CameraModal({ state, onClose }) {
         {/* MJPEG stream — браузер нативно програє потік */}
         <div className="flex-1 bg-black overflow-hidden min-h-0">
           <img
-            src={`/api/ha/camera-stream/${entityId}`}
+            src={`/api/ha/camera-stream/${entityId}?${camQ()}`}
             alt={friendlyName(state)}
             className="w-full h-full object-contain"
           />
@@ -107,7 +115,7 @@ function CameraModal({ state, onClose }) {
 function CameraCard({ state, ts, onOpen }) {
   const [error, setError] = useState(false);
   const entityId = state.entity_id;
-  const src = `/api/ha/camera/${entityId}?t=${ts}`;
+  const src = `/api/ha/camera/${entityId}?t=${ts}&${camQ()}`;
 
   return (
     <div
@@ -236,7 +244,7 @@ function AutomationCard({ state, onTrigger, triggering }) {
 // ── Камера дашборду — double buffer (без мигання) ─────────────
 function DashCameraCard({ state, ts, onOpenCamera }) {
   const entityId = state.entity_id;
-  const initSrc = `/api/ha/camera/${entityId}?t=${ts}`;
+  const initSrc = `/api/ha/camera/${entityId}?t=${ts}&${camQ()}`;
 
   // frontRef — для читання в ефекті без stale closure
   // front state — для рендеру opacity
@@ -245,7 +253,7 @@ function DashCameraCard({ state, ts, onOpenCamera }) {
   const [srcs, setSrcs] = useState([initSrc, initSrc]);
 
   useEffect(() => {
-    const next = `/api/ha/camera/${entityId}?t=${ts}`;
+    const next = `/api/ha/camera/${entityId}?t=${ts}&${camQ()}`;
     const back = frontRef.current === 0 ? 1 : 0;
     const img = new Image();
     img.onload = () => {
@@ -560,6 +568,7 @@ export default function HAPage() {
   const [triggering, setTriggering] = useState(null);
   const [camTs, setCamTs] = useState(Date.now());
   const [selectedCamera, setSelectedCamera] = useState(null);
+  const [camReady, setCamReady] = useState(false);
   const [containers, setContainers] = useState([]);
   const [dashSaving, setDashSaving] = useState(false);
   const saveTimer = useRef(null);
@@ -579,9 +588,14 @@ export default function HAPage() {
   useEffect(() => {
     load();
     api.haGetDashboard().then((doc) => setContainers(doc.containers || [])).catch(() => {});
+    const getCamToken = () => api.haCameraToken()
+      .then((r) => { CAM_CT = r.token; setCamReady(true); })
+      .catch((e) => setError(`Камери: ${e.message}`));
+    getCamToken();
+    const camTokenTimer = setInterval(getCamToken, 6 * 3600 * 1000); // токен живе 12 год
     const stateTimer = setInterval(load, 10000);
     const camTimer = setInterval(() => setCamTs(Date.now()), 2000);
-    return () => { clearInterval(stateTimer); clearInterval(camTimer); };
+    return () => { clearInterval(stateTimer); clearInterval(camTimer); clearInterval(camTokenTimer); };
   }, [load]);
 
   // Debounce save
@@ -615,15 +629,18 @@ export default function HAPage() {
   }
 
   // Групування
-  const cameras    = states.filter((s) => s.entity_id.startsWith("camera.") && s.state !== "unavailable");
-  const lights     = states.filter((s) => s.entity_id.startsWith("light."));
-  const switches   = states.filter((s) => s.entity_id.startsWith("switch."));
+  const deadCams = new Set(states.filter((x) => x.entity_id.startsWith("camera.") && !isAlive(x))
+    .map((x) => x.entity_id.slice(7)));
+  const ofDeadCam = (x) => [...deadCams].some((c) => x.entity_id.startsWith(`switch.${c}_`));
+  const cameras    = camReady ? states.filter((s) => s.entity_id.startsWith("camera.") && isAlive(s)) : [];
+  const lights     = states.filter((s) => s.entity_id.startsWith("light.") && isAlive(s));
+  const switches   = states.filter((s) => s.entity_id.startsWith("switch.") && isAlive(s) && !ofDeadCam(s));
   const electric   = [...lights, ...switches];
   const sensors    = states.filter(
     (s) => s.entity_id.startsWith("sensor.") &&
     s.attributes?.device_class &&
     !["timestamp"].includes(s.attributes.device_class) &&
-    s.state !== "unavailable"
+    isAlive(s)
   );
   const automations = states.filter((s) => s.entity_id.startsWith("automation."));
 
@@ -637,7 +654,7 @@ export default function HAPage() {
         <CameraModal state={selectedCamera} onClose={() => setSelectedCamera(null)} />
       )}
 
-      <div className="flex-1 p-6 max-w-[1024px] min-w-[800px] mx-auto w-full flex flex-col gap-8">
+      <div className="flex-1 p-6 max-w-[1024px] min-w-0 mx-auto w-full flex flex-col gap-8">
         {loading && (
           <div className="text-gray-400 text-sm">Підключення до Home Assistant...</div>
         )}
