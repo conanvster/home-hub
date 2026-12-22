@@ -177,6 +177,31 @@ export const api = {
   // Local users (synced from cloud)
   getLocalUsers: () => request("/users"),
 
+  // «📲 Застосунок» (лише локальний сервер): APK мобільного застосунку
+  appLatest: () => request("/app/latest"),
+  appReleases: () => request("/app/releases"),
+  appDeleteRelease: (id) => request(`/app/releases/${id}`, { method: "DELETE" }),
+  // multipart через XHR — щоб бачити прогрес завантаження (fetch його не дає)
+  appUploadRelease: (file, fields, onProgress) => new Promise((resolve, reject) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) if (v !== "" && v != null) fd.append(k, v);
+    fd.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${BASE}/app/releases`);
+    xhr.setRequestHeader("Authorization", `Bearer ${getToken()}`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
+      const msg = body?.error || (xhr.status === 413 ? "Файл завеликий для сервера (413)" : `HTTP ${xhr.status}`);
+      reject(Object.assign(new Error(msg), { status: xhr.status }));
+    };
+    xhr.onerror = () => reject(new Error("Мережа обірвалась під час завантаження"));
+    xhr.ontimeout = () => reject(new Error("Час очікування вичерпано"));
+    xhr.send(fd);
+  }),
+
   // Push local data to cloud (disaster recovery)
   startPushToCloud: () => request("/push/start", { method: "POST" }),
   getPushStatus: () => request("/push/status"),

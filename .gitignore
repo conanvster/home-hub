@@ -15,3 +15,6 @@ mongo_data/
 *.dump.html
 
 .DS_Store
+
+# APK застосунку на локальному сервері (том ./data/app)
+local/data/

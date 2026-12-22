@@ -20,6 +20,9 @@ services:
     env_file: .env
     ports:
       - "3002:3002"
+    volumes:
+      # APK мобільного застосунку («📲 Застосунок» в адмінці); файли поза git
+      - ./data/app:/app/data/app
     depends_on:
       - mongo
     networks:

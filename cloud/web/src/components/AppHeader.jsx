@@ -170,6 +170,19 @@ export default function AppHeader({ activePage }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const appsRef = useDismiss(appsOpen, setAppsOpen);
   const userRef = useDismiss(userOpen, setUserOpen);
+  // Локально — посилання «скачати застосунок» з актуальною версією APK (/api/app/latest; 404 = ще не завантажено)
+  const [appRelease, setAppRelease] = useState(null);
+  useEffect(() => {
+    if (!IS_LOCAL) return;
+    api.appLatest().then(setAppRelease).catch((e) => { if (e.status !== 404) console.warn("Застосунок: не вдалося перевірити версію —", e.message); });
+  }, []);
+  const appLink = appRelease && (
+    <a href="/api/app/download" className={`${menuItem} w-full`} title={appRelease.notes || "Скачати APK для Android"}>
+      <span className="w-5 text-center">📲</span>
+      <span className="flex-1">Скачати застосунок <span className="text-gray-400">v{appRelease.versionName}</span></span>
+      <span className="text-gray-500 text-[11px]">{(appRelease.size / 1048576).toFixed(0)} МБ</span>
+    </a>
+  );
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -262,6 +275,7 @@ export default function AppHeader({ activePage }) {
                   <span className="w-5 text-center">{l.icon}</span>{l.label}
                 </a>
               ))}
+              {appLink}
               <div className="px-3 py-2 flex items-center justify-between gap-2">
                 <span className="text-gray-400 text-[13px]">Шрифт</span>
                 <FontScaleSwitcher />
@@ -303,6 +317,7 @@ export default function AppHeader({ activePage }) {
                 <ServiceGrid services={services} onPick={() => setDrawerOpen(false)} />
               </div>
             )}
+            {appLink && <div className="px-2 pb-2 border-t border-gray-700 pt-2">{appLink}</div>}
             <div className="mt-auto p-3 border-t border-gray-700 text-gray-500 text-[11px] font-mono">{VERSION}</div>
           </aside>
         </div>

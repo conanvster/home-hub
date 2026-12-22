@@ -14,6 +14,7 @@ app.use(express.json());
 app.use("/api/auth",   require("./routes/auth"));
 app.use("/api/status", require("./routes/status"));
 app.use("/api/sync",   require("./routes/sync")); // sync secret auth всередині
+app.use("/api/app",    require("./routes/app"));  // APK застосунку: скачування публічне, керування — admin усередині
 
 // Захищені routes (JWT)
 app.use("/api/logs",     auth, require("./routes/logs"));

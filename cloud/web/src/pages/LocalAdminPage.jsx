@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { api } from "../services/api";
 import AppHeader from "../components/AppHeader";
+import AppReleasesPanel from "../components/AppReleasesPanel";
 
 // ── Синхронізація ──────────────────────────────────────────────
 function SyncPanel() {
@@ -324,20 +325,26 @@ const TABS = [
   { id: "users",    label: "Користувачі" },
   { id: "telegram", label: "Telegram лог" },
   { id: "backup",   label: "Резервна копія" },
+  { id: "app",      label: "📲 Застосунок" },
 ];
 
 export default function LocalAdminPage() {
-  const [tab, setTab] = useState("sync");
+  // вкладку видно в адресі (#app) — можна дати пряме посилання й не губити її після оновлення сторінки
+  const [tab, setTabState] = useState(() => {
+    const h = window.location.hash.slice(1);
+    return TABS.some((t) => t.id === h) ? h : "sync";
+  });
+  const setTab = (id) => { setTabState(id); window.history.replaceState(null, "", `#${id}`); };
 
   return (
     <div className="flex flex-col min-h-screen bg-gray-900 text-white">
       <AppHeader activePage="admin" constrained />
 
       <div className="border-b border-gray-700 bg-gray-900">
-        <div className="max-w-[1024px] min-w-[800px] mx-auto px-6 flex gap-1">
+        <div className="max-w-[1024px] mx-auto px-2 sm:px-6 flex gap-1 overflow-x-auto">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className={`px-4 py-3 text-sm border-b-2 transition ${
+              className={`px-3 sm:px-4 py-3 text-sm border-b-2 transition whitespace-nowrap ${
                 tab === t.id ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"
               }`}>
               {t.label}
@@ -346,12 +353,13 @@ export default function LocalAdminPage() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="max-w-[1024px] min-w-[800px] mx-auto">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+        <div className="max-w-[1024px] mx-auto">
           {tab === "sync"     && <SyncPanel />}
           {tab === "users"    && <UsersPanel />}
           {tab === "telegram" && <TelegramPanel />}
           {tab === "backup"   && <BackupPanel />}
+          {tab === "app"      && <AppReleasesPanel />}
         </div>
       </div>
     </div>
