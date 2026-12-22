@@ -25,6 +25,12 @@ const signJwt = (claims) => {
   const body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ ...claims, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 })}`;
   return `${body}.${crypto.createHmac("sha256", JWT_SECRET).update(body).digest("base64url")}`;
 };
+const signJwtExpired = (claims) => {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ ...claims, iat: now - 8 * 86400, exp: now - 86400 })}`;
+  return `${body}.${crypto.createHmac("sha256", JWT_SECRET).update(body).digest("base64url")}`;
+};
 const SYNC_SECRET = process.env.SYNC_SECRET || "reg-sync-secret";
 const OUT = process.env.OUT_DIR || "/out";
 const phase = process.argv[2] || "full";
@@ -132,6 +138,22 @@ async function full() {
     check("пароль у базі — хеш bcrypt", /^\$2[aby]\$10\$/.test(h?.password || ""), String(h?.password).slice(0, 7));
   });
 
+  await step("продовження входу (refresh)", async () => {
+    check("refresh без токена 401", (await cloud("POST", "/api/auth/refresh")).status === 401);
+    check("refresh кривий токен 401", (await cloud("POST", "/api/auth/refresh", { token: "abc.def.ghi" })).status === 401);
+    const exp = signJwtExpired({ id: id.a, email: "a@reg.test", role: "viewer" });
+    const re = await cloud("POST", "/api/auth/refresh", { token: exp });
+    check("refresh прострочений токен 401", re.status === 401, desc(re));
+    const r = await cloud("POST", "/api/auth/refresh", { token: T.a });
+    check("refresh 200 {token, user}", r.status === 200 && typeof r.data.token === "string" && r.data.user?.email === "a@reg.test"
+      && String(r.data.user?.id) === String(id.a) && r.data.user?.role === "viewer", desc(r));
+    const claims = JSON.parse(Buffer.from(String(r.data?.token).split(".")[1] || "", "base64url").toString() || "{}");
+    check("refresh: новий токен на повний термін (7 д)", claims.exp - claims.iat === 7 * 86400, JSON.stringify(claims));
+    check("refresh: новий токен діє", (await cloud("GET", "/api/auth/me", { token: r.data?.token })).data?.email === "a@reg.test");
+    const ghost = signJwt({ id: "000000000000000000000000", email: "ghost@reg.test", role: "admin" });
+    check("refresh неіснуючого користувача 401", (await cloud("POST", "/api/auth/refresh", { token: ghost })).status === 401);
+  });
+
   await step("підтвердження email", async () => {
     const u = await db.collection("users").findOne({ email: "a@reg.test" });
     const r = await cloud("GET", "/api/auth/verify-email?token=" + u.verificationToken);
@@ -184,6 +206,8 @@ async function full() {
     check("invite дубль 409", (await cloud("POST", "/api/admin/invite", { token: T.a, body: { email: "d@reg.test" } })).status === 409);
     check("invite погана роль 400", (await cloud("POST", "/api/admin/invite", { token: T.a, body: { email: "e@reg.test", role: "root" } })).status === 400);
     const d = await db.collection("users").findOne({ email: "d@reg.test" });
+    check("refresh запрошеного, але не активованого 401",
+      (await cloud("POST", "/api/auth/refresh", { token: signJwt({ id: String(d._id), email: "d@reg.test", role: "member" }) })).status === 401);
     const g = await cloud("GET", "/api/auth/accept-invite/" + d.inviteToken);
     check("accept-invite GET", g.status === 200 && g.data.email === "d@reg.test", desc(g));
     check("accept-invite короткий пароль 400", (await cloud("POST", "/api/auth/accept-invite/" + d.inviteToken, { body: { password: "123" } })).status === 400);
@@ -203,6 +227,9 @@ async function full() {
     check("видалити користувача", (await cloud("DELETE", "/api/admin/users/" + dId, { token: T.a })).status === 200);
     check("видалити себе 400", (await cloud("DELETE", "/api/admin/users/" + id.a, { token: T.a })).status === 400);
     check("видалений не входить", !(await login(CLOUD, "d@reg.test", "Invite-d-1")));
+    check("refresh видаленого 401", (await cloud("POST", "/api/auth/refresh", { token: ap.data?.token })).status === 401);
+    const ra = await cloud("POST", "/api/auth/refresh", { token: T.a });
+    check("refresh бере свіжу роль з бази", ra.status === 200 && ra.data.user?.role === "admin", desc(ra));
   });
 
   await step("трекери", async () => {
@@ -647,6 +674,126 @@ async function localPhase() {
     const ok = await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": uid1 } });
     check("cloud форма: секрет + id → дані саме цього користувача", ok.status === 200 && ok.data.coachNote === "з хмари", desc(ok));
     check("cloud: x-sync-secret не відкриває інші модулі", (await cloud("GET", "/api/tasks", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": uid1 } })).status === 401);
+  });
+
+  await appChecks(creds);
+}
+
+// ─────────────────── «📲 Застосунок»: APK на локальному сервері ───────────────────
+// Мінімальний zip (без стиснення) і двійковий AndroidManifest.xml — щоб перевірити читання версії з APK.
+function crc32(buf) {
+  let c = ~0;
+  for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); }
+  return ~c >>> 0;
+}
+function makeZip(entries) {
+  const parts = [], cds = [];
+  let off = 0;
+  for (const [name, data] of entries) {
+    const n = Buffer.from(name), crc = crc32(data);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4);
+    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(n.length, 26);
+    const cd = Buffer.alloc(46); cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24); cd.writeUInt16LE(n.length, 28); cd.writeUInt32LE(off, 42);
+    parts.push(lh, n, data); cds.push(cd, n);
+    off += 30 + n.length + data.length;
+  }
+  const cdBuf = Buffer.concat(cds);
+  const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cdBuf, eocd]);
+}
+function makeAxml(versionName, versionCode, pkg) {
+  const strs = ["versionCode", "versionName", "package", "manifest", versionName, pkg];
+  const data = Buffer.concat(strs.map((x) => { const b = Buffer.alloc(4 + x.length * 2); b.writeUInt16LE(x.length, 0); b.write(x, 2, "utf16le"); return b; }));
+  const offs = []; let o = 0; for (const x of strs) { offs.push(o); o += 4 + x.length * 2; }
+  const padded = Buffer.concat([data, Buffer.alloc((4 - (data.length % 4)) % 4)]);
+  const sp = Buffer.alloc(28 + strs.length * 4);
+  sp.writeUInt16LE(0x0001, 0); sp.writeUInt16LE(28, 2); sp.writeUInt32LE(sp.length + padded.length, 4); sp.writeUInt32LE(strs.length, 8);
+  sp.writeUInt32LE(28 + strs.length * 4, 20); offs.forEach((x, i) => sp.writeUInt32LE(x, 28 + i * 4));
+  const rm = Buffer.alloc(16); rm.writeUInt16LE(0x0180, 0); rm.writeUInt16LE(8, 2); rm.writeUInt32LE(16, 4); rm.writeUInt32LE(0x0101021b, 8); rm.writeUInt32LE(0x0101021c, 12);
+  const el = Buffer.alloc(16 + 20 + 3 * 20);
+  el.writeUInt16LE(0x0102, 0); el.writeUInt16LE(16, 2); el.writeUInt32LE(el.length, 4); el.writeInt32LE(-1, 12);
+  el.writeInt32LE(-1, 16); el.writeUInt32LE(3, 20); el.writeUInt16LE(20, 24); el.writeUInt16LE(20, 26); el.writeUInt16LE(3, 28);
+  [[0, -1, 0x10, versionCode], [1, 4, 0x03, 4], [2, 5, 0x03, 5]].forEach(([name, raw, type, val], i) => {
+    const a = 36 + i * 20; el.writeInt32LE(-1, a); el.writeUInt32LE(name, a + 4); el.writeInt32LE(raw, a + 8); el.writeUInt16LE(8, a + 12); el[a + 15] = type; el.writeUInt32LE(val, a + 16);
+  });
+  const body = Buffer.concat([sp, padded, rm, el]);
+  const hd = Buffer.alloc(8); hd.writeUInt16LE(0x0003, 0); hd.writeUInt16LE(8, 2); hd.writeUInt32LE(8 + body.length, 4);
+  return Buffer.concat([hd, body]);
+}
+async function uploadApk(token, bytes, fields = {}, filename = "app.apk") {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, String(v));
+  fd.append("file", new Blob([bytes]), filename);
+  const r = await fetch(LOCAL + "/api/app/releases", { method: "POST", body: fd, headers: token ? { Authorization: "Bearer " + token } : {} });
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data };
+}
+const sha256hex = (b) => crypto.createHash("sha256").update(b).digest("hex");
+
+async function appChecks(creds) {
+  await step("local: застосунок (APK)", async () => {
+    const [[e1, p1], [e2, p2]] = creds;
+    const A = await login(LOCAL, e1, p1), M = await login(LOCAL, e2, p2); // перший — admin
+    const l0 = await local("GET", "/api/app/latest");
+    check("app: latest до завантаження 404", l0.status === 404 && l0.data?.error === "Ще немає завантаженої версії", desc(l0));
+    check("app: download до завантаження 404", (await fetch(LOCAL + "/api/app/download")).status === 404);
+    check("app: releases без токена 401", (await local("GET", "/api/app/releases")).status === 401);
+    check("app: releases не-адмін 403", (await local("GET", "/api/app/releases", { token: M })).status === 403);
+
+    const apkNew = makeZip([["AndroidManifest.xml", makeAxml("2.3.4", 7, "ua.reg.app")], ["classes.dex", crypto.randomBytes(300000)]]);
+    const apkOld = makeZip([["res/x.txt", Buffer.from("без маніфесту")]]);
+    check("app: upload без токена 401", (await uploadApk(null, apkNew)).status === 401);
+    check("app: upload не-адміном 403", (await uploadApk(M, apkNew)).status === 403);
+    const nz = await uploadApk(A, Buffer.from("це не zip"), { versionName: "1", versionCode: 1 });
+    check("app: upload не-zip 400", nz.status === 400, desc(nz));
+    check("app: upload не .apk 400", (await uploadApk(A, apkNew, {}, "app.zip")).status === 400);
+    const nf = new FormData(); nf.append("versionName", "1.0.0");
+    check("app: upload без файлу 400", (await fetch(LOCAL + "/api/app/releases", { method: "POST", body: nf, headers: { Authorization: "Bearer " + A } })).status === 400);
+    check("app: upload versionCode не число 400", (await uploadApk(A, apkOld, { versionName: "1.0.0", versionCode: "abc" })).status === 400);
+    check("app: upload versionCode 0 400", (await uploadApk(A, apkOld, { versionName: "1.0.0", versionCode: 0 })).status === 400);
+    const nm = await uploadApk(A, apkOld);
+    check("app: без маніфесту й без полів 400", nm.status === 400, desc(nm));
+
+    const up1 = await uploadApk(A, apkNew, { notes: "Нове: оновлення з застосунку" });
+    check("app: upload адміном 201, версія з маніфесту", up1.status === 201 && up1.data.versionName === "2.3.4" && up1.data.versionCode === 7, desc(up1));
+    check("app: sha256 у відповіді", up1.data?.sha256 === sha256hex(apkNew), desc(up1));
+    const up2 = await uploadApk(A, apkOld, { versionName: "1.0.0", versionCode: 3, notes: "стара" });
+    check("app: upload старішої версії 201", up2.status === 201 && up2.data.versionCode === 3, desc(up2));
+
+    const l1 = await local("GET", "/api/app/latest");
+    check("app: latest = найбільший versionCode", l1.status === 200 && l1.data.versionName === "2.3.4" && l1.data.versionCode === 7
+      && l1.data.size === apkNew.length && l1.data.sha256 === sha256hex(apkNew) && l1.data.downloadUrl === "/api/app/download"
+      && l1.data.notes === "Нове: оновлення з застосунку" && !!l1.data.uploadedAt, desc(l1));
+
+    const d = await fetch(LOCAL + "/api/app/download");
+    const db = Buffer.from(await d.arrayBuffer());
+    check("app: download ті самі байти (sha256)", d.status === 200 && sha256hex(db) === sha256hex(apkNew), `HTTP ${d.status}, ${db.length} Б`);
+    check("app: download Content-Type apk", d.headers.get("content-type") === "application/vnd.android.package-archive", d.headers.get("content-type"));
+    check("app: download Content-Disposition", /attachment; filename="home-hub-2\.3\.4\.apk"/.test(d.headers.get("content-disposition") || ""), d.headers.get("content-disposition"));
+    check("app: download Content-Length", d.headers.get("content-length") === String(apkNew.length), d.headers.get("content-length"));
+    const rg = await fetch(LOCAL + "/api/app/download", { headers: { Range: "bytes=0-3" } });
+    const rb = Buffer.from(await rg.arrayBuffer());
+    check("app: download Range 206", rg.status === 206 && rb.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])), `HTTP ${rg.status}`);
+
+    const list = await local("GET", "/api/app/releases", { token: A });
+    check("app: releases 2, перша актуальна", list.status === 200 && list.data.length === 2 && list.data[0].latest === true && list.data[0].versionCode === 7, desc(list));
+    const oldId = list.data?.find?.((x) => x.versionCode === 3)?.id;
+    const d2 = await fetch(LOCAL + "/api/app/download/" + oldId);
+    check("app: download/:id конкретної версії", d2.status === 200 && sha256hex(Buffer.from(await d2.arrayBuffer())) === sha256hex(apkOld), `HTTP ${d2.status}`);
+    check("app: download/:id кривий 404", (await fetch(LOCAL + "/api/app/download/nope")).status === 404);
+
+    check("app: delete не-адмін 403", (await local("DELETE", "/api/app/releases/" + up1.data?.id, { token: M })).status === 403);
+    check("app: delete без токена 401", (await local("DELETE", "/api/app/releases/" + up1.data?.id)).status === 401);
+    check("app: delete адмін 200", (await local("DELETE", "/api/app/releases/" + up1.data?.id, { token: A })).status === 200);
+    const l2 = await local("GET", "/api/app/latest");
+    check("app: після видалення latest = попередня", l2.status === 200 && l2.data.versionCode === 3, desc(l2));
+    check("app: видалена версія не скачується", (await fetch(LOCAL + "/api/app/download/" + up1.data?.id)).status === 404);
+    check("app: delete другої 200", (await local("DELETE", "/api/app/releases/" + oldId, { token: A })).status === 200);
+    check("app: delete повторно 404", (await local("DELETE", "/api/app/releases/" + oldId, { token: A })).status === 404);
+    check("app: усе видалено → latest 404", (await local("GET", "/api/app/latest")).status === 404);
   });
 }
 

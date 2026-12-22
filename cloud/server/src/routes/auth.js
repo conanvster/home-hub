@@ -28,6 +28,26 @@ router.post("/login", async (req, res) => {
   res.json({ token, user: { id: user._id, email: user.email, role: user.role } });
 });
 
+// POST /api/auth/refresh — продовження входу: дійсний токен → новий з повним терміном.
+// Мобільний застосунок викликає його періодично, щоб не впиратись в «Invalid token» через 7 днів.
+// Прострочений/кривий токен → 401 (auth), видалений або не активований користувач → 401.
+router.post("/refresh", auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select("email role status");
+    if (!user) return res.status(401).json({ error: "User not found" });
+    if (user.status && user.status !== "active") return res.status(401).json({ error: "User is not active" });
+    const token = jwt.sign(
+      { id: user._id, email: user.email, role: user.role },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
+    );
+    res.json({ token, user: { id: user._id, email: user.email, role: user.role } });
+  } catch (err) {
+    console.error("[Auth] refresh:", err.message);
+    res.status(500).json({ error: "Не вдалося продовжити вхід" });
+  }
+});
+
 // POST /api/auth/register
 router.post("/register", async (req, res) => {
   const { email, password } = req.body;
