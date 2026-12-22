@@ -1,5 +1,6 @@
 """Ключові пози вправ «Форми». Фігурка дивиться вправо (вид збоку), якщо не сказано інше."""
 from engine import *
+import math
 
 STAND = dict(t=90, a1n=-95, a2n=-95, a1f=-85, a2f=-85, l1n=-91, l2n=-91, l1f=-89, l2f=-89)
 QUAD = dict(t=20, a1n=-90, a2n=-90, a1f=-88, a2f=-88, l1n=-90, l2n=180, l1f=-88, l2f=180, fn=180, ff=180)
@@ -35,23 +36,47 @@ EX["hip_flexor"] = dict(title="Розтяжка згиначів стегна", 
     (P(KNEEL, pin=("kneef", 130, None)), 1.2, 0.3, "Потім інша нога"),
 ])
 
-HIPS = dict(STAND, a1n=-125, a2n=-35, a1f=-120, a2f=-35)
-KNEES = dict(t=70, a1n=-70, a2n=-80, a1f=-68, a2f=-80, l1n=-60, l2n=-100, l1f=-58, l2f=-100)
-EX["joint_circles"] = dict(title="Кругові рухи", hl=["arms"], keys=[
-    (P(STAND), 0.5, 0.2, "Плечі: великі кола руками"),
-    (P(STAND, a1n=0, a2n=0, a1f=2, a2f=2), 0.5, 0, "Плечі: великі кола руками"),
-    (P(STAND, a1n=90, a2n=90, a1f=92, a2f=92), 0.5, 0, "Плечі: великі кола руками"),
-    (P(STAND, a1n=180, a2n=180, a1f=182, a2f=182), 0.5, 0, "Плечі: великі кола руками"),
-    (P(STAND), 0.5, 0.2, "Плечі: великі кола руками"),
-    (P(HIPS, hip=(168, 120), t=84), 0.6, 0, "Таз: кола, руки на поясі"),
-    (P(HIPS, hip=(160, 116), t=90), 0.5, 0, "Таз: кола, руки на поясі"),
-    (P(HIPS, hip=(152, 120), t=96), 0.5, 0, "Таз: кола, руки на поясі"),
-    (P(HIPS, hip=(160, 124), t=90), 0.5, 0.2, "Таз: кола, руки на поясі"),
-    (P(KNEES, l1n=-50, l2n=-100, l1f=-48, l2f=-100), 0.7, 0, "Коліна: кола, руки на колінах"),
-    (P(KNEES, l1n=-62, l2n=-96, l1f=-60, l2f=-96), 0.5, 0, "Коліна: кола, руки на колінах"),
-    (P(KNEES, l1n=-72, l2n=-92, l1f=-70, l2f=-92), 0.5, 0, "Коліна: кола, руки на колінах"),
-    (P(KNEES), 0.5, 0.3, "Коліна: кола, руки на колінах"),
-])
+# Кругові рухи: 3 частини, у кожній — пунктирне коло-напрямна навколо суглоба, що рухається.
+def _leg_to(ax):          # нога пряма від таза до нерухомої стопи (вид спереду)
+    return lambda p: -90 + math.degrees(math.asin(max(-1, min(1, (ax - p["hip"][0]) / 73))))
+FRONT = dict(t=90, a1n=-100, a2n=-100, a1f=-80, a2f=-80, fn=180, ff=0)
+JC_ARMS, JC_HIPS, JC_KNEES = [], [], []
+for k in range(17):                                   # плечі: 2 кола руками, вид збоку
+    a = -90 + 45 * k
+    JC_ARMS.append((P(STAND, a1n=a, a2n=a, a1f=a + 3, a2f=a + 3, pin=("anklen", 160, None)), 0.22 if k else 0.6,
+                    0.3 if k in (0, 16) else 0, "1 · Плечі: великі кола руками ↻ ×10"))
+for k in range(17):                                   # таз: 2 кола, руки на поясі, вид спереду
+    ph = math.radians(45 * k)
+    hx = 160 + 10 * math.cos(ph)
+    JC_HIPS.append((P(FRONT, hip=(hx, 120), t=90 - 7 * math.cos(ph), a1n=-132, a2n=-72, a1f=-48, a2f=-108,
+                      l1n=_leg_to(148), l2n=_leg_to(148), l1f=_leg_to(172), l2f=_leg_to(172), lift=0),
+                    0.26 if k else 0.7, 0.3 if k in (0, 16) else 0, "2 · Таз: кола, руки на поясі ↻ ×10"))
+for k in range(17):                                   # коліна: 2 кола, вид збоку, напівприсід, руки на колінах
+    ph = math.radians(45 * k)
+    JC_KNEES.append((P(STAND, t=52, h=40, l1n=-38 + 18 * math.cos(ph), l2n=-104 + 10 * math.sin(ph),
+                       l1f=-36 + 18 * math.cos(ph), l2f=-102 + 10 * math.sin(ph), ikn="kneen", ikf="kneef",
+                       pin=("anklen", 175, None)),
+                     0.26 if k else 0.7, 0.3 if k in (0, 16) else 0, "3 · Коліна: кола, руки на колінах ↻ ×10"))
+
+def jc_guide(d, pts, z, i):
+    if i <= 16:   # руки: коло навколо плеча
+        cx, cy = pts["sh"]; r = 58
+    elif i <= 33: # таз
+        cx, cy = pts["hip"][0], pts["hip"][1]; r = None; rx, ry = 22, 7
+    else:         # коліна — коло навколо середнього положення коліна
+        cx, cy = pts["anklen"][0] + 4, pts["anklen"][1] - 40; r = None; rx, ry = 18, 11
+    if r:
+        rx = ry = r
+    n = 28
+    for k in range(n):
+        if k % 2:
+            continue
+        a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+        d.line([((cx + rx * math.cos(a0)) * z, (cy + ry * math.sin(a0)) * z),
+                ((cx + rx * math.cos(a1)) * z, (cy + ry * math.sin(a1)) * z)], fill=(96, 165, 250), width=2 * z)
+
+EX["joint_circles"] = dict(title="Кругові рухи суглобами", hl=["arms"], props=jc_guide,
+                           keys=JC_ARMS + JC_HIPS + JC_KNEES)
 
 BARY = 34
 HANG = dict(t=90, h=95, a1n=84, a2n=84, a1f=86, a2f=86, l1n=-100, l2n=-165, l1f=-98, l2f=-163, fn=-120, ff=-120,

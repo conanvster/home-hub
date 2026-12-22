@@ -77,6 +77,21 @@ def skeleton(q):
         heel = _v(q["f" + s] + 180, 3)
         pts["knee" + s], pts["ankle" + s], pts["toe" + s] = kn, an, toe
         pts["heel" + s] = (an[0] + heel[0], an[1] + heel[1])
+    # «ikn»/«ikf»: кисть тримається точки (наприклад, «kneen» — руки на колінах); лікоть — назад
+    for s in ("n", "f"):
+        tgt = q.get("ik" + s)
+        if not tgt:
+            continue
+        tx, ty = pts[tgt]; ty -= 4
+        a, b = L["ua"] * K, L["fa"] * K
+        dx, dy = tx - sh[0], ty - sh[1]
+        dist = max(1e-3, min(math.hypot(dx, dy), a + b - 0.5))
+        base = math.atan2(dy, dx)
+        cosA = max(-1, min(1, (a * a + dist * dist - b * b) / (2 * a * dist)))
+        ang = base - math.acos(cosA)          # лікоть убік від напрямку погляду (назад/вгору)
+        el = (sh[0] + a * math.cos(ang), sh[1] + a * math.sin(ang))
+        pts["elbow" + s] = el
+        pts["hand" + s] = (sh[0] + dist * math.cos(base), sh[1] + dist * math.sin(base))
     return pts
 
 
