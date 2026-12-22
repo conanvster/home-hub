@@ -1,0 +1,161 @@
+// /api/fitness — модуль «💪 Форма». Усе лише для автентифікованого користувача й лише його дані.
+const router = require("express").Router();
+const auth = require("../middleware/auth");
+const mongoose = require("mongoose");
+const { FitnessDay, FitnessWorkout } = require("../models/Fitness");
+const P = require("../fitness/program");
+const S = require("../fitness/service");
+
+router.use(auth);
+
+const wrap = (fn) => (req, res) => fn(req, res).catch((err) => {
+  console.error("[fitness]", err.message);
+  res.status(500).json({ error: err.message });
+});
+
+// Бібліотека вправ, пульсові зони, стоп-сигнали, корисна інформація, тренування (для журналу й таймера)
+router.get("/library", (req, res) => {
+  res.json({
+    exercises: P.EXERCISES, zones: P.ZONES, safety: P.SAFETY, info: P.INFO, phase: P.PHASE,
+    workouts: Object.fromEntries(Object.entries(P.WORKOUTS).map(([k, w]) => [k, { title: w.title, place: w.place, items: w.items.map((i) => i.ex) }])),
+  });
+});
+
+// План на день: ?date=YYYY-MM-DD (типово — сьогодні за Києвом)
+function today() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" }).format(new Date());
+}
+router.get("/plan", wrap(async (req, res) => {
+  const date = req.query.date === undefined ? today() : req.query.date;
+  if (!S.isDate(date)) return res.status(400).json({ error: "date: YYYY-MM-DD" });
+  res.json(await S.planFor(req.user.id, date));
+}));
+
+// Тиждень / період: короткий розклад для календаря
+router.get("/schedule", wrap(async (req, res) => {
+  const { from, to } = req.query;
+  if (!S.isDate(from) || !S.isDate(to) || to < from) return res.status(400).json({ error: "from/to: YYYY-MM-DD" });
+  const profile = await S.getProfile(req.user.id);
+  const out = [];
+  for (let d = new Date(from + "T12:00:00Z"); out.length < 62; d.setUTCDate(d.getUTCDate() + 1)) {
+    const date = d.toISOString().slice(0, 10);
+    if (date > to) break;
+    const p = P.planFor(date, {}, profile.overrides.find((o) => o.date === date) || null);
+    out.push({ date, titles: p.workouts.map((w) => w.title), overridden: p.overridden, note: p.note });
+  }
+  const done = await FitnessWorkout.find({ userId: req.user.id, date: { $gte: from, $lte: to } }).select("date type").lean();
+  res.json({ days: out, done });
+}));
+
+// Профіль: зріст, цілі, базовий рівень, корекції плану, порада тренера
+router.get("/profile", wrap(async (req, res) => res.json(await S.getProfile(req.user.id))));
+
+const KEYS = {
+  goals: ["weight", "pushups", "pullups", "waist", "restingHr"],
+  baseline: ["weight", "waist", "chest", "thigh", "biceps", "restingHr", "pullups", "pushups"],
+};
+
+router.put("/profile", wrap(async (req, res) => {
+  const p = await S.getProfile(req.user.id);
+  const b = req.body || {};
+  const errors = [];
+  const num = (v, lo, hi) => (typeof v === "number" && v >= lo && v <= hi ? v : v === null ? null : undefined);
+  if ("heightCm" in b) { const v = num(b.heightCm, 100, 250); if (v == null) errors.push("heightCm"); else p.heightCm = v; }
+  for (const group of ["goals", "baseline"]) {
+    if (!(group in b)) continue;
+    if (!b[group] || typeof b[group] !== "object") { errors.push(group); continue; }
+    for (const k of KEYS[group]) {
+      if (!(k in b[group])) continue;
+      const v = num(b[group][k], 0, 1000);
+      if (v === undefined) errors.push(`${group}.${k}`); else p[group][k] = v;
+    }
+  }
+  if ("coachNote" in b) { if (typeof b.coachNote !== "string") errors.push("coachNote"); else p.coachNote = b.coachNote.slice(0, 4000); }
+  if (errors.length) return res.status(400).json({ error: "Невалідні поля", fields: errors });
+  await p.save();
+  res.json(p);
+}));
+
+// Корекція плану на дату (ручна або від Claude). workouts: [] → прибрати корекцію.
+router.put("/overrides/:date", wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!S.isDate(date)) return res.status(400).json({ error: "date" });
+  const { workouts, note } = req.body || {};
+  if (!Array.isArray(workouts) || !workouts.every((k) => P.WORKOUT_KEYS.includes(k))) {
+    return res.status(400).json({ error: "workouts: масив із " + P.WORKOUT_KEYS.join(", ") });
+  }
+  if (note !== undefined && typeof note !== "string") return res.status(400).json({ error: "note" });
+  const p = await S.getProfile(req.user.id);
+  p.overrides = p.overrides.filter((o) => o.date !== date);
+  if (workouts.length || note) p.overrides.push({ date, workouts, note: (note || "").slice(0, 1000), by: "user" });
+  await p.save();
+  res.json(await S.planFor(req.user.id, date));
+}));
+
+// Щоденні показники й самопочуття
+router.get("/days", wrap(async (req, res) => {
+  const { from, to } = req.query;
+  const filter = { userId: req.user.id };
+  if (from !== undefined || to !== undefined) {
+    if ((from !== undefined && !S.isDate(from)) || (to !== undefined && !S.isDate(to))) return res.status(400).json({ error: "from/to" });
+    filter.date = {};
+    if (from) filter.date.$gte = from;
+    if (to) filter.date.$lte = to;
+  }
+  res.json(await FitnessDay.find(filter).sort({ date: -1 }).limit(400).lean());
+}));
+
+router.put("/days/:date", wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!S.isDate(date)) return res.status(400).json({ error: "date" });
+  const { set, errors } = S.sanitizeDay(req.body);
+  if (errors.length) return res.status(400).json({ error: "Невалідні поля", fields: errors });
+  const day = await FitnessDay.findOneAndUpdate(
+    { userId: req.user.id, date },
+    { $set: set, $setOnInsert: { userId: req.user.id, date } },
+    { upsert: true, new: true },
+  );
+  res.json(day);
+}));
+
+// Журнал тренувань
+router.get("/workouts", wrap(async (req, res) => {
+  const { from, to } = req.query;
+  const filter = { userId: req.user.id };
+  if (from !== undefined || to !== undefined) {
+    if ((from !== undefined && !S.isDate(from)) || (to !== undefined && !S.isDate(to))) return res.status(400).json({ error: "from/to" });
+    filter.date = {};
+    if (from) filter.date.$gte = from;
+    if (to) filter.date.$lte = to;
+  }
+  res.json(await FitnessWorkout.find(filter).sort({ date: -1, createdAt: -1 }).limit(300).lean());
+}));
+
+router.post("/workouts", wrap(async (req, res) => {
+  const { w, errors } = S.sanitizeWorkout(req.body);
+  if (errors.length) return res.status(400).json({ error: "Невалідні поля", fields: errors });
+  res.status(201).json(await FitnessWorkout.create({ ...w, userId: req.user.id }));
+}));
+
+const validId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+router.put("/workouts/:id", wrap(async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ error: "id" });
+  const { w, errors } = S.sanitizeWorkout(req.body);
+  if (errors.length) return res.status(400).json({ error: "Невалідні поля", fields: errors });
+  const doc = await FitnessWorkout.findOneAndUpdate({ _id: req.params.id, userId: req.user.id }, { $set: w }, { new: true });
+  if (!doc) return res.status(404).json({ error: "Not found" });
+  res.json(doc);
+}));
+
+router.delete("/workouts/:id", wrap(async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ error: "id" });
+  const r = await FitnessWorkout.deleteOne({ _id: req.params.id, userId: req.user.id });
+  if (!r.deletedCount) return res.status(404).json({ error: "Not found" });
+  res.json({ ok: true });
+}));
+
+// Прогрес до цілей, графіки
+router.get("/summary", wrap(async (req, res) => res.json(await S.summary(req.user.id))));
+
+module.exports = router;

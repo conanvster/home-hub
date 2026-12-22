@@ -149,6 +149,22 @@ export const api = {
   agentChat: (message, history) =>
     request("/agent/chat", { method: "POST", body: JSON.stringify({ message, history }) }),
 
+  // 💪 Форма (cloud)
+  fitLibrary: () => request("/fitness/library"),
+  fitPlan: (date) => request(`/fitness/plan${date ? `?date=${date}` : ""}`),
+  fitSchedule: (from, to) => request(`/fitness/schedule?from=${from}&to=${to}`),
+  fitProfile: () => request("/fitness/profile"),
+  fitSaveProfile: (data) => request("/fitness/profile", { method: "PUT", body: JSON.stringify(data) }),
+  fitSetOverride: (date, workouts, note) =>
+    request(`/fitness/overrides/${date}`, { method: "PUT", body: JSON.stringify({ workouts, note }) }),
+  fitDays: (from, to) => request(`/fitness/days?${new URLSearchParams({ ...(from && { from }), ...(to && { to }) })}`),
+  fitSaveDay: (date, data) => request(`/fitness/days/${date}`, { method: "PUT", body: JSON.stringify(data) }),
+  fitWorkouts: () => request("/fitness/workouts"),
+  fitCreateWorkout: (data) => request("/fitness/workouts", { method: "POST", body: JSON.stringify(data) }),
+  fitUpdateWorkout: (id, data) => request(`/fitness/workouts/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  fitDeleteWorkout: (id) => request(`/fitness/workouts/${id}`, { method: "DELETE" }),
+  fitSummary: () => request("/fitness/summary"),
+
   // Local sync trigger
   triggerSync: () => request("/sync/trigger", { method: "POST" }),
 

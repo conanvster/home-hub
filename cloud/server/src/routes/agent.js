@@ -4,6 +4,9 @@ const auth = require("../middleware/auth");
 const User = require("../models/User");
 const Task = require("../models/Task");
 const KanbanSettings = require("../models/KanbanSettings");
+const { FitnessDay, FitnessWorkout } = require("../models/Fitness");
+const FP = require("../fitness/program");
+const FS = require("../fitness/service");
 
 const SYSTEM_PROMPT = `Ти — AI-асистент для home-hub, домашньої платформи управління.
 Ти маєш доступ до канбан-дошки і можеш шукати інформацію в інтернеті.
@@ -37,7 +40,17 @@ const SYSTEM_PROMPT = `Ти — AI-асистент для home-hub, домаш�
 - Кожна задача-крок має бути конкретною і виконуваною
 - Для ідей використовуй колонку "idea", для активних задач — "in-progress"
 - Якщо питають про задачі — використовуй list_tasks
-- Якщо хочуть пов'язати існуючі задачі — використовуй link_tasks`;
+- Якщо хочуть пов'язати існуючі задачі — використовуй link_tasks
+
+## Модуль «💪 Форма» (тренування)
+Користувач відновлює фізичну форму за програмою (фаза 1 «Повернення», 23.12.2026–10.01.2027).
+Обмеження: ліве коліно після часткової менісектомії, невелика протрузія в попереку, хронічний гастродуоденіт.
+Цілі: 96 кг, 50 відтискань, 12 підтягувань, талія < 94 см.
+- Питання про прогрес, самопочуття, «як я тренувався» → fitness_read (журнал і показники).
+- Корекція плану на конкретну дату → fitness_set_plan (лише ключі тренувань зі списку).
+- Порада / корекція на тиждень → fitness_set_coach_note (її видно на вкладці «Форма»).
+- Стоп-сигнали (біль у коліні > 3/10, біль у попереку з віддачею в ногу, тиск > 150/95, біль у грудях) —
+  завжди радь зменшити навантаження й звернутися до лікаря, не посилюй план.`;
 
 const TOOLS = [
   {
@@ -103,6 +116,33 @@ const TOOLS = [
       },
       required: ["taskId", "linkId"],
     },
+  },
+  {
+    name: "fitness_read",
+    description: "Модуль «Форма»: прогрес до цілей, останні тести, щоденні показники (вага, тиск, пульс, обхвати, коліно/поперек 0–10, сон, кроки) і журнал тренувань за останні N днів.",
+    input_schema: {
+      type: "object",
+      properties: { days: { type: "number", description: "Скільки останніх днів (типово 14, максимум 60)" } },
+      required: [],
+    },
+  },
+  {
+    name: "fitness_set_plan",
+    description: "Скоригувати план тренувань на дату (замінює тренування дня). Порожній workouts і note — прибрати корекцію.",
+    input_schema: {
+      type: "object",
+      properties: {
+        date:     { type: "string", description: "YYYY-MM-DD" },
+        workouts: { type: "array", items: { type: "string", enum: FP.WORKOUT_KEYS }, description: "Ключі тренувань: upperA, upperB, legsA, legsB, cardio, testUpper, testCardio, active, rest" },
+        note:     { type: "string", description: "Пояснення корекції (видно в плані дня)" },
+      },
+      required: ["date", "workouts"],
+    },
+  },
+  {
+    name: "fitness_set_coach_note",
+    description: "Записати коротку пораду / корекцію на найближчі дні — показується вгорі вкладки «Форма».",
+    input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
   },
   {
     name: "web_search",
@@ -177,6 +217,43 @@ async function executeTool(name, input, userId) {
       await addLink(t1, t2._id);
       await addLink(t2, t1._id);
       return `Задачі "${t1.title}" і "${t2.title}" пов'язано.`;
+    }
+
+    if (name === "fitness_read") {
+      const days = Math.min(60, Math.max(1, Number(input.days) || 14));
+      const from = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+      const [sum, dayDocs, workouts] = await Promise.all([
+        FS.summary(userId),
+        FitnessDay.find({ userId, date: { $gte: from } }).sort({ date: 1 }).lean(),
+        FitnessWorkout.find({ userId, date: { $gte: from } }).sort({ date: 1 }).lean(),
+      ]);
+      const strip = (o) => Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== null && v !== "" && !["_id", "__v", "userId", "createdAt", "updatedAt"].includes(k)));
+      return JSON.stringify({
+        goals: sum.goals, baseline: sum.baseline, current: sum.current, progress: sum.progress, tests: sum.tests, coachNote: sum.coachNote,
+        days: dayDocs.map(strip),
+        workouts: workouts.map((w) => ({ ...strip(w), exercises: w.exercises?.map((e) => `${e.name}: ${e.sets?.join("-") || ""}${e.holdSec?.length ? " утр. " + e.holdSec.join("/") + " с" : ""}${e.weightKg ? " @" + e.weightKg + " кг" : ""}`) })),
+      });
+    }
+
+    if (name === "fitness_set_plan") {
+      if (!FS.isDate(input.date)) return "date має бути YYYY-MM-DD.";
+      const workouts = Array.isArray(input.workouts) ? input.workouts : [];
+      if (!workouts.every((k) => FP.WORKOUT_KEYS.includes(k))) return "Невідомий ключ тренування. Дозволені: " + FP.WORKOUT_KEYS.join(", ");
+      const p = await FS.getProfile(userId);
+      p.overrides = p.overrides.filter((o) => o.date !== input.date);
+      const note = typeof input.note === "string" ? input.note.slice(0, 1000) : "";
+      if (workouts.length || note) p.overrides.push({ date: input.date, workouts, note, by: "claude" });
+      await p.save();
+      return workouts.length || note
+        ? `План на ${input.date} змінено: ${workouts.map((k) => FP.WORKOUTS[k].title).join(" + ") || "без змін тренувань"}${note ? ` (${note})` : ""}.`
+        : `Корекцію на ${input.date} прибрано — діє базова програма.`;
+    }
+
+    if (name === "fitness_set_coach_note") {
+      const p = await FS.getProfile(userId);
+      p.coachNote = String(input.text || "").slice(0, 4000);
+      await p.save();
+      return "Пораду збережено на вкладці «Форма».";
     }
 
     if (name === "web_search") {

@@ -80,6 +80,7 @@ app.use("/api/agent", require("./routes/agent"));
 app.use("/api/admin", require("./routes/admin"));
 app.use("/api/chat",     require("./routes/chat"));
 app.use("/api/settings", require("./routes/settings"));
+app.use("/api/fitness",  require("./routes/fitness"));
 
 // Health check
 app.get("/api/health", (req, res) => {

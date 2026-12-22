@@ -1,0 +1,66 @@
+// Модуль «💪 Форма»: профіль (цілі, базовий рівень, корекції плану), щоденні показники, журнал тренувань.
+// Усі документи прив'язані до userId: дані про здоров'я бачить лише власник.
+const mongoose = require("mongoose");
+const { Schema } = mongoose;
+const uid = { type: Schema.Types.ObjectId, ref: "User", required: true, index: true };
+const num = { type: Number, default: null };
+
+const overrideSchema = new Schema({
+  date:     { type: String, required: true },   // YYYY-MM-DD
+  workouts: [{ type: String }],                 // ключі тренувань (program.WORKOUT_KEYS)
+  note:     { type: String, default: "" },
+  by:       { type: String, default: "user" },  // user | claude
+}, { _id: false });
+
+const profileSchema = new Schema({
+  userId:    { ...uid, unique: true },
+  heightCm:  { type: Number, default: 186 },
+  goals:     { weight: num, pushups: num, pullups: num, waist: num, restingHr: num },
+  baseline:  { weight: num, waist: num, chest: num, thigh: num, biceps: num, restingHr: num, pullups: num, pushups: num },
+  overrides: [overrideSchema],
+  coachNote: { type: String, default: "" },     // коротка порада / корекція на тиждень
+}, { timestamps: true });
+
+const daySchema = new Schema({
+  userId: uid,
+  date:   { type: String, required: true },     // YYYY-MM-DD
+  // показники
+  weight: num, restingHr: num, bpSys: num, bpDia: num,
+  waist: num, chest: num, thigh: num, biceps: num,
+  steps: num, sleepH: num, waterL: num,
+  // самопочуття (0–10, energy 1–5)
+  knee: num, kneeSwelling: { type: Boolean, default: null },
+  back: num, backRadiates: { type: Boolean, default: null },
+  stomach: num, doms: num, energy: num,
+  morningDone: { type: Boolean, default: null },
+  note: { type: String, default: "" },
+}, { timestamps: true });
+daySchema.index({ userId: 1, date: 1 }, { unique: true });
+
+const workoutSchema = new Schema({
+  userId:  uid,
+  date:    { type: String, required: true, index: true },
+  type:    { type: String, default: "other" },  // ключ тренування або other / walk
+  place:   { type: String, default: "" },       // yard | room | outside
+  exercises: [{
+    _id: false,
+    name:     { type: String, required: true },
+    sets:     [{ type: Number }],               // повтори по підходах (8-6-4-4-3)
+    weightKg: num,
+    holdSec:  [{ type: Number }],               // утримання по підходах
+    note:     { type: String, default: "" },
+  }],
+  durationMin: num, hrAvg: num, hrMax: num,
+  knee: num, back: num, doms: num, feeling: num,
+  test: {
+    pullups: num, pushups: num, plankSec: num,
+    burpeesSec: num, burpeesHrAvg: num, burpeesHrMax: num, hrAfter1min: num,
+  },
+  comment: { type: String, default: "" },
+}, { timestamps: true });
+
+module.exports = {
+  FitnessProfile: mongoose.models.FitnessProfile || mongoose.model("FitnessProfile", profileSchema),
+  FitnessDay:     mongoose.models.FitnessDay     || mongoose.model("FitnessDay", daySchema),
+  FitnessWorkout: mongoose.models.FitnessWorkout || mongoose.model("FitnessWorkout", workoutSchema),
+};

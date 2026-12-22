@@ -1,0 +1,156 @@
+// Спільна логіка модуля «Форма» для REST і AI-агента.
+const { FitnessProfile, FitnessDay, FitnessWorkout } = require("../models/Fitness");
+const P = require("./program");
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isDate = (v) => typeof v === "string" && DATE_RE.test(v) && !Number.isNaN(Date.parse(v + "T00:00:00Z"));
+
+// Число в межах або null; рядок/об'єкт/оператор Mongo → null (захист від ін'єкцій).
+function n(v, min, max) {
+  if (v === null || v === "" || v === undefined) return null;
+  const x = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN;
+  if (!Number.isFinite(x) || x < min || x > max) return undefined; // undefined = невалідне
+  return x;
+}
+const str = (v, max = 2000) => (typeof v === "string" ? v.slice(0, max) : undefined);
+const bool = (v) => (v === null ? null : typeof v === "boolean" ? v : undefined);
+
+const DAY_FIELDS = {
+  weight: [40, 250], restingHr: [30, 200], bpSys: [60, 260], bpDia: [30, 160],
+  waist: [40, 200], chest: [40, 200], thigh: [20, 120], biceps: [15, 80],
+  steps: [0, 100000], sleepH: [0, 24], waterL: [0, 10],
+  knee: [0, 10], back: [0, 10], stomach: [0, 10], doms: [0, 10], energy: [1, 5],
+};
+const DAY_BOOLS = ["kneeSwelling", "backRadiates", "morningDone"];
+
+// Повертає { set, errors } — лише передані поля, з перевіркою типів і меж.
+function sanitizeDay(body = {}) {
+  const set = {}; const errors = [];
+  for (const [k, [lo, hi]] of Object.entries(DAY_FIELDS)) {
+    if (!(k in body)) continue;
+    const v = n(body[k], lo, hi);
+    if (v === undefined) errors.push(k); else set[k] = v;
+  }
+  for (const k of DAY_BOOLS) {
+    if (!(k in body)) continue;
+    const v = bool(body[k]);
+    if (v === undefined) errors.push(k); else set[k] = v;
+  }
+  if ("note" in body) { const v = str(body.note); if (v === undefined) errors.push("note"); else set.note = v; }
+  return { set, errors };
+}
+
+const TEST_FIELDS = { pullups: [0, 100], pushups: [0, 300], plankSec: [0, 3600], burpeesSec: [0, 7200], burpeesHrAvg: [30, 230], burpeesHrMax: [30, 230], hrAfter1min: [30, 230] };
+
+function sanitizeWorkout(body = {}) {
+  const errors = []; const w = {};
+  if (!isDate(body.date)) errors.push("date"); else w.date = body.date;
+  const type = str(body.type, 40);
+  w.type = type || "other";
+  const place = str(body.place, 40); if (place !== undefined) w.place = place;
+  const comment = str(body.comment); if (comment !== undefined) w.comment = comment;
+  for (const [k, lo, hi] of [["durationMin", 0, 600], ["hrAvg", 30, 230], ["hrMax", 30, 230], ["knee", 0, 10], ["back", 0, 10], ["doms", 0, 10], ["feeling", 1, 5]]) {
+    if (!(k in body)) continue;
+    const v = n(body[k], lo, hi); if (v === undefined) errors.push(k); else w[k] = v;
+  }
+  if (body.exercises !== undefined) {
+    if (!Array.isArray(body.exercises) || body.exercises.length > 50) errors.push("exercises");
+    else {
+      w.exercises = [];
+      body.exercises.forEach((e, i) => {
+        const name = str(e?.name, 120);
+        if (!name) { errors.push(`exercises[${i}].name`); return; }
+        const arr = (a, hi) => (Array.isArray(a) ? a.slice(0, 30).map((x) => n(x, 0, hi)).filter((x) => typeof x === "number") : []);
+        const weightKg = n(e.weightKg, 0, 500);
+        w.exercises.push({ name, sets: arr(e.sets, 1000), holdSec: arr(e.holdSec, 3600), weightKg: weightKg ?? null, note: str(e.note, 500) || "" });
+      });
+    }
+  }
+  if (body.test !== undefined && body.test !== null) {
+    if (typeof body.test !== "object") errors.push("test");
+    else {
+      w.test = {};
+      for (const [k, [lo, hi]] of Object.entries(TEST_FIELDS)) {
+        if (!(k in body.test)) continue;
+        const v = n(body.test[k], lo, hi); if (v === undefined) errors.push(`test.${k}`); else w.test[k] = v;
+      }
+    }
+  }
+  return { w, errors };
+}
+
+async function getProfile(userId) {
+  let p = await FitnessProfile.findOne({ userId });
+  if (!p) p = await FitnessProfile.create({ userId, goals: P.DEFAULT_GOALS, baseline: P.DEFAULT_BASELINE });
+  return p;
+}
+
+// Останні результати тестів (кожне поле — з найсвіжішого тренування, де воно є) до дати включно.
+async function latestTests(userId, upTo = "9999-12-31") {
+  const list = await FitnessWorkout.find({ userId, date: { $lte: upTo }, test: { $ne: null } }).sort({ date: -1, createdAt: -1 }).lean();
+  const out = {};
+  for (const w of list) for (const [k, v] of Object.entries(w.test || {})) if (out[k] == null && typeof v === "number") out[k] = v, out[k + "Date"] = w.date;
+  return out;
+}
+
+async function planFor(userId, date) {
+  const [profile, tests] = await Promise.all([getProfile(userId), latestTests(userId, date)]);
+  const override = profile.overrides.find((o) => o.date === date) || null;
+  const plan = P.planFor(date, tests, override);
+  const [day, done] = await Promise.all([
+    FitnessDay.findOne({ userId, date }).lean(),
+    FitnessWorkout.find({ userId, date }).sort({ createdAt: 1 }).lean(),
+  ]);
+  return { ...plan, tests, coachNote: profile.coachNote, day: day || null, done };
+}
+
+function avg(a) { return a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null; }
+
+async function summary(userId) {
+  const profile = await getProfile(userId);
+  const [days, tests, workouts] = await Promise.all([
+    FitnessDay.find({ userId }).sort({ date: 1 }).lean(),
+    latestTests(userId),
+    FitnessWorkout.find({ userId }).sort({ date: 1 }).lean(),
+  ]);
+  const series = (k) => days.filter((d) => typeof d[k] === "number").map((d) => ({ date: d.date, v: d[k] }));
+  const testSeries = (k) => workouts.filter((w) => typeof w.test?.[k] === "number").map((w) => ({ date: w.date, v: w.test[k] }));
+  const weight = series("weight");
+  const last7 = weight.slice(-7).map((x) => x.v);
+  const prev7 = weight.slice(-14, -7).map((x) => x.v);
+  const lastOf = (s) => (s.length ? s[s.length - 1].v : null);
+  const h = profile.heightCm / 100;
+  const curW = avg(last7) ?? profile.baseline.weight;
+  const curWaist = lastOf(series("waist")) ?? profile.baseline.waist;
+  const goals = profile.goals;
+  const prog = (start, cur, goal, down) => {
+    if (start == null || cur == null || goal == null || start === goal) return null;
+    const p = down ? (start - cur) / (start - goal) : (cur - start) / (goal - start);
+    return Math.max(0, Math.min(1, Math.round(p * 100) / 100));
+  };
+  const b = profile.baseline;
+  return {
+    heightCm: profile.heightCm, goals, baseline: b, tests, coachNote: profile.coachNote,
+    current: {
+      weight7: curW, weightPrev7: avg(prev7), waist: curWaist,
+      bmi: curW ? Math.round((curW / (h * h)) * 10) / 10 : null,
+      waistToHeight: curWaist ? Math.round((curWaist / profile.heightCm) * 100) / 100 : null,
+      restingHr: lastOf(series("restingHr")) ?? b.restingHr,
+    },
+    progress: {
+      weight: prog(b.weight, curW, goals.weight, true),
+      waist: prog(b.waist, curWaist, goals.waist, true),
+      pullups: prog(b.pullups, tests.pullups ?? b.pullups, goals.pullups, false),
+      pushups: prog(b.pushups, tests.pushups ?? b.pushups, goals.pushups, false),
+      restingHr: prog(b.restingHr, lastOf(series("restingHr")) ?? b.restingHr, goals.restingHr, true),
+    },
+    series: {
+      weight, waist: series("waist"), restingHr: series("restingHr"), bpSys: series("bpSys"), bpDia: series("bpDia"),
+      steps: series("steps"), sleepH: series("sleepH"), knee: series("knee"), back: series("back"),
+      pullups: testSeries("pullups"), pushups: testSeries("pushups"), plankSec: testSeries("plankSec"), burpeesSec: testSeries("burpeesSec"),
+    },
+    workoutsCount: workouts.length,
+  };
+}
+
+module.exports = { isDate, sanitizeDay, sanitizeWorkout, getProfile, latestTests, planFor, summary, DAY_FIELDS };

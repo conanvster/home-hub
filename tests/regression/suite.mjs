@@ -4,6 +4,7 @@
 //   node suite.mjs seed     — сценарій оновлення, крок 1: стара версія створює дані (пише /out/seed-data.json)
 //   node suite.mjs verify   — сценарій оновлення, крок 2: нова версія на тій самій базі
 //   node suite.mjs local    — local після синхронізації з cloud (вхід хмарним паролем, дані)
+//   node suite.mjs fitness  — лише модуль «💪 Форма» (входить і в full)
 //
 // Результат — /out/<фаза>.json: [{ name, ok, detail }]. Код виходу 0 лише якщо все ok.
 import net from "node:net";
@@ -364,7 +365,95 @@ async function full() {
     check("telegram/queue GET без токена 401", (await cloud("GET", "/api/telegram/queue")).status === 401);
   });
 
+  await fitnessChecks();
+
   fs.writeFileSync(`${OUT}/full-users.json`, JSON.stringify({ a: P.a, b: P.b, c: P.c }));
+}
+
+// ───────────────────────────── модуль «Форма» ─────────────────────────────
+async function fitnessChecks() {
+  const T = {};
+  for (const u of ["f1", "f2"]) {
+    await cloud("POST", "/api/auth/register", { body: { email: `${u}@reg.test`, password: "Fit-pass-1" } });
+    T[u] = await login(CLOUD, `${u}@reg.test`, "Fit-pass-1");
+  }
+
+  await step("форма: доступ і бібліотека", async () => {
+    check("fitness без токена 401", (await cloud("GET", "/api/fitness/plan")).status === 401);
+    const lib = await cloud("GET", "/api/fitness/library", { token: T.f1 });
+    check("library: вправи й тренування", lib.status === 200 && lib.data.exercises?.length > 20 && lib.data.workouts?.upperA, desc(lib));
+    const pr = await cloud("GET", "/api/fitness/profile", { token: T.f1 });
+    check("profile: типові цілі 96/50/12", pr.status === 200 && pr.data.goals?.weight === 96 && pr.data.goals?.pushups === 50 && pr.data.goals?.pullups === 12, desc(pr));
+  });
+
+  await step("форма: план дня", async () => {
+    const p = await cloud("GET", "/api/fitness/plan?date=2026-12-23", { token: T.f1 });
+    check("plan 23.12: тести верху", p.status === 200 && p.data.workouts?.[0]?.key === "testUpper", desc(p));
+    check("plan: щоденний мінімум і кроки 8000", p.data?.daily?.stepsGoal === 8000 && p.data.daily.morning?.length >= 5, desc(p));
+    check("plan без дати (сьогодні) 200", (await cloud("GET", "/api/fitness/plan", { token: T.f1 })).status === 200);
+    check("plan кривої дати 400", (await cloud("GET", "/api/fitness/plan?date=2026-13-45x", { token: T.f1 })).status === 400);
+    check("plan date[$ne] 400", (await cloud("GET", "/api/fitness/plan?date[$ne]=x", { token: T.f1 })).status === 400);
+    const sc = await cloud("GET", "/api/fitness/schedule?from=2026-12-28&to=2027-01-03", { token: T.f1 });
+    check("schedule тиждень 1: 7 днів", sc.status === 200 && sc.data.days?.length === 7 && sc.data.days[0].titles[0].startsWith("Верх А"), desc(sc));
+  });
+
+  await step("форма: показники дня", async () => {
+    const r = await cloud("PUT", "/api/fitness/days/2026-12-23", { token: T.f1, body: { weight: 106.2, bpSys: 128, bpDia: 80, restingHr: 79, knee: 0, kneeSwelling: false, note: "старт" } });
+    check("day PUT 200", r.status === 200 && r.data.weight === 106.2, desc(r));
+    const r2 = await cloud("PUT", "/api/fitness/days/2026-12-23", { token: T.f1, body: { steps: 8500 } });
+    check("day PUT частково не затирає інші поля", r2.data?.weight === 106.2 && r2.data?.steps === 8500, desc(r2));
+    check("day: вага-рядок «105,5» приймається", (await cloud("PUT", "/api/fitness/days/2026-12-24", { token: T.f1, body: { weight: "105,5" } })).data?.weight === 105.5);
+    check("day: коліно 11 → 400", (await cloud("PUT", "/api/fitness/days/2026-12-24", { token: T.f1, body: { knee: 11 } })).status === 400);
+    check("day: оператор Mongo → 400", (await cloud("PUT", "/api/fitness/days/2026-12-24", { token: T.f1, body: { weight: { $gt: 0 } } })).status === 400);
+    check("day: невідоме поле ігнорується", (await cloud("PUT", "/api/fitness/days/2026-12-24", { token: T.f1, body: { userId: "000000000000000000000000" } })).status === 200);
+    const own = await db.collection("fitnessdays").countDocuments({ date: "2026-12-24" });
+    check("day: userId не підмінено", own === 1 && (await db.collection("fitnessdays").findOne({ date: "2026-12-24" })).userId.toString() !== "000000000000000000000000");
+    const f2 = await cloud("GET", "/api/fitness/days", { token: T.f2 });
+    check("days: чужі показники не видно", f2.status === 200 && f2.data.length === 0, desc(f2));
+    const pl = await cloud("GET", "/api/fitness/plan?date=2026-12-23", { token: T.f1 });
+    check("plan містить показники дня", pl.data?.day?.weight === 106.2, desc(pl));
+  });
+
+  let wid;
+  await step("форма: журнал і тести", async () => {
+    const t = await cloud("POST", "/api/fitness/workouts", { token: T.f1, body: {
+      date: "2026-12-23", type: "testUpper", place: "подвір'я", durationMin: 60, hrAvg: 112, hrMax: 141, knee: 0, back: 1, feeling: 4,
+      test: { pullups: 7, pushups: 18, plankSec: 75 },
+      exercises: [{ name: "Підтягування", sets: [7] }, { name: "Відтискання", sets: [18] }],
+    } });
+    check("workout POST 201", t.status === 201 && t.data.test?.pullups === 7, desc(t));
+    wid = t.data?._id;
+    const p = await cloud("GET", "/api/fitness/plan?date=2026-12-28", { token: T.f1 });
+    const items = p.data?.workouts?.[0]?.items || [];
+    check("план Верх А з тестів: підтягування 5 × 4", items[0]?.dose === "5 підходів × 4", items[0]?.dose);
+    check("план Верх А з тестів: відтискання по 9", /× 9;/.test(items[2]?.dose || ""), items[2]?.dose);
+    const pB = await cloud("GET", "/api/fitness/plan?date=2026-12-31", { token: T.f1 });
+    check("план Верх Б: 3 драбини, обсяг 54 по 7", pB.data?.workouts?.[0]?.items?.[0]?.dose === "3 драбини" && /54 разів підходами по 7/.test(pB.data.workouts[0].items[2].dose), JSON.stringify(pB.data?.workouts?.[0]?.items?.map((i) => i.dose)));
+    check("план без тестів — «за тестом»", /за тестом/.test((await cloud("GET", "/api/fitness/plan?date=2026-12-28", { token: T.f2 })).data?.workouts?.[0]?.items?.[0]?.dose || ""));
+    check("workout: без дати 400", (await cloud("POST", "/api/fitness/workouts", { token: T.f1, body: { type: "upperA" } })).status === 400);
+    check("workout: test-оператор 400", (await cloud("POST", "/api/fitness/workouts", { token: T.f1, body: { date: "2026-12-24", test: { pullups: { $gt: 1 } } } })).status === 400);
+    const up = await cloud("PUT", `/api/fitness/workouts/${wid}`, { token: T.f1, body: { date: "2026-12-23", type: "testUpper", comment: "лікті ок" } });
+    check("workout PUT 200", up.status === 200 && up.data.comment === "лікті ок" && up.data.test?.pullups === 7, desc(up));
+    check("workout PUT чужий 404", (await cloud("PUT", `/api/fitness/workouts/${wid}`, { token: T.f2, body: { date: "2026-12-23" } })).status === 404);
+    check("workout DELETE чужий 404", (await cloud("DELETE", `/api/fitness/workouts/${wid}`, { token: T.f2 })).status === 404);
+    check("workouts: чужі не видно", (await cloud("GET", "/api/fitness/workouts", { token: T.f2 })).data?.length === 0);
+    check("workout DELETE кривий id 400", (await cloud("DELETE", "/api/fitness/workouts/xyz", { token: T.f1 })).status === 400);
+  });
+
+  await step("форма: корекція плану, профіль, прогрес", async () => {
+    const o = await cloud("PUT", "/api/fitness/overrides/2027-01-02", { token: T.f1, body: { workouts: ["legsA"], note: "мокро" } });
+    check("override: Ноги Б → Ноги А", o.status === 200 && o.data.workouts?.[0]?.key === "legsA" && o.data.overridden, desc(o));
+    check("override: невідомий ключ 400", (await cloud("PUT", "/api/fitness/overrides/2027-01-02", { token: T.f1, body: { workouts: ["$where"] } })).status === 400);
+    check("override: в іншого користувача без змін", (await cloud("GET", "/api/fitness/plan?date=2027-01-02", { token: T.f2 })).data?.workouts?.[0]?.key === "legsB");
+    const back = await cloud("PUT", "/api/fitness/overrides/2027-01-02", { token: T.f1, body: { workouts: [] } });
+    check("override: скинути → як у програмі", back.data?.workouts?.[0]?.key === "legsB" && !back.data.overridden, desc(back));
+    const pr = await cloud("PUT", "/api/fitness/profile", { token: T.f1, body: { goals: { weight: 95 }, coachNote: "менше бурпі" } });
+    check("profile PUT", pr.status === 200 && pr.data.goals.weight === 95 && pr.data.goals.pullups === 12 && pr.data.coachNote === "менше бурпі", desc(pr));
+    check("profile: ціль-рядок 400", (await cloud("PUT", "/api/fitness/profile", { token: T.f1, body: { goals: { weight: "x" } } })).status === 400);
+    const s = await cloud("GET", "/api/fitness/summary", { token: T.f1 });
+    check("summary: тести й прогрес", s.status === 200 && s.data.tests?.pullups === 7 && s.data.series?.weight?.length === 2 && s.data.current?.bmi > 29, desc(s));
+    check("summary: прогрес підтягувань 0 (7 < старту 8)", s.data?.progress?.pullups === 0, JSON.stringify(s.data?.progress));
+  });
 }
 
 // ─────────────────────── сценарій оновлення: крок 1 ───────────────────────
@@ -492,6 +581,7 @@ async function waitService(base, path, ms = 60000) {
     else if (phase === "seed") await seed();
     else if (phase === "verify") await verify();
     else if (phase === "local") await localPhase();
+    else if (phase === "fitness") await fitnessChecks();
     else throw new Error("невідома фаза " + phase);
   } catch (e) {
     check("фаза " + phase, false, e?.stack || e);
