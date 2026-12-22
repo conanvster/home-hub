@@ -6,6 +6,7 @@ const User = require("../models/User");
 const ZoneEvent = require("../models/ZoneEvent");
 const ZoneState = require("../models/ZoneState");
 const SyncState = require("../models/SyncState");
+const { relinkChat } = require("./chatRelink");
 
 const CLOUD_URL = process.env.CLOUD_URL || "https://mytracking.com.ua";
 const SYNC_SECRET = process.env.SYNC_SECRET;
@@ -51,9 +52,11 @@ async function syncFromCloud() {
   if (data.zones.length) await Zone.insertMany(data.zones, { ordered: false });
   console.log(`[Sync] Zones: ${data.zones.length}`);
 
-  // Користувачі — повна заміна
+  // Користувачі — повна заміна, але з id з хмари: id не міняється між синхронізаціями,
+  // тож повідомлення чату й видані сесії не відв'язуються від людей.
   await User.deleteMany({});
   const userDocs = data.users.map((u) => ({
+    _id: u._id,
     email: u.email,
     role: u.role,
     telegramId: u.telegramId,
@@ -63,6 +66,7 @@ async function syncFromCloud() {
   }));
   if (userDocs.length) await User.insertMany(userDocs, { ordered: false });
   console.log(`[Sync] Users: ${data.users.length}`);
+  await relinkChat().catch((e) => console.error("[Chat] Перепривʼязка не вдалась:", e.message));
 
   // GPS логи — інкрементально
   const { count, items: logs } = data.logs;

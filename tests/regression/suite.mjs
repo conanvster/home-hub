@@ -11,12 +11,20 @@ import net from "node:net";
 import fs from "node:fs";
 import { io } from "socket.io-client";
 import { MongoClient } from "mongodb";
+import crypto from "node:crypto";
 
 const CLOUD = process.env.CLOUD_URL || "http://cloud:3001";
 const LOCAL = process.env.LOCAL_URL || "http://local:3002";
 const TCP_HOST = process.env.TCP_HOST || "cloud";
 const TCP_PORT = Number(process.env.TCP_PORT || 8090);
 const MONGO = process.env.MONGO_URL || "mongodb://mongo:27017";
+const JWT_SECRET = process.env.JWT_SECRET || "reg-jwt-secret";
+// HS256 без залежностей — для сесій «як до виправлення»
+const signJwt = (claims) => {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ ...claims, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 })}`;
+  return `${body}.${crypto.createHmac("sha256", JWT_SECRET).update(body).digest("base64url")}`;
+};
 const SYNC_SECRET = process.env.SYNC_SECRET || "reg-sync-secret";
 const OUT = process.env.OUT_DIR || "/out";
 const phase = process.argv[2] || "full";
@@ -560,6 +568,27 @@ async function localPhase() {
     await local("POST", "/api/chat/messages", { token: T, body: { text: "локальне особисте", recipientId: id2 } });
     const un = await local("GET", "/api/chat/unread", { token: T2 });
     check("local: непрочитані = 1", un.status === 200 && un.data.some((x) => String(x._id) === String(id1) && x.count === 1), desc(un));
+
+    // 22.12.2026: синхронізація перестворювала користувачів з новими _id, і переписка «зникала».
+    // Тепер локальний _id = хмарний, а старі повідомлення прив'язуються назад за email.
+    const cid1 = (await cloud("GET", "/api/auth/me", { token: await login(CLOUD, creds[0][0], creds[0][1]) })).data?._id;
+    check("local чат: локальний _id = хмарний", String(id1) === String(cid1), `${id1} vs ${cid1}`);
+    const ldb = mongo.db("hhlocal");
+    const staleA = "aaaaaaaaaaaaaaaaaaaaaaaa", staleB = "bbbbbbbbbbbbbbbbbbbbbbbb";
+    await ldb.collection("chatmessages").insertMany([
+      { senderId: staleA, senderEmail: creds[0][0], recipientId: staleB, text: "старе-до-2", read: false, createdAt: new Date(), updatedAt: new Date() },
+      { senderId: staleB, senderEmail: creds[1][0], recipientId: staleA, text: "старе-до-1", read: false, createdAt: new Date(), updatedAt: new Date() },
+    ]);
+    check("local чат: повторна синхронізація 200", (await local("POST", "/api/sync/trigger")).status === 200);
+    const after = await local("GET", "/api/chat/messages?recipientId=" + id2, { token: T });
+    const texts = (after.data || []).map((m) => m.text);
+    check("local чат: після синхронізації переписка на місці", texts.includes("локальне особисте"), desc(after));
+    check("local чат: повідомлення зі старими _id прив'язано назад", texts.includes("старе-до-2") && texts.includes("старе-до-1"), desc(after));
+    check("local чат: id користувачів не змінились", (await local("GET", "/api/auth/me", { token: T })).data?._id === id1);
+    // сесія зі старим id (видана до виправлення) знаходить людину за email
+    const legacy = signJwt({ id: staleA, email: creds[0][0], role: "admin" });
+    const lm = await local("GET", "/api/chat/messages?recipientId=" + id2, { token: legacy });
+    check("local чат: стара сесія бачить свою переписку", lm.status === 200 && lm.data.some((m) => m.text === "старе-до-2"), desc(lm));
   });
 
   // «Форма» на локальному сайті: локальний сервер проксіює /api/fitness у хмару
