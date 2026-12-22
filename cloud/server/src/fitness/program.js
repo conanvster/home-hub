@@ -73,6 +73,11 @@ const EXERCISES = [
     how: "Пульс 110–125, можна говорити реченнями. Подвір'я (коло ~80 м) або виноградник (поступово, коліно)." },
 ];
 
+EXERCISES.push({ id: "joint_circles", name: "Кругові рухи суглобами", equip: [], tags: ["knee", "back", "quiet"],
+  how: "Великі кола руками вперед і назад, кола тазом (руки на поясі), кола колінами (руки на колінах) — по 10 у кожен бік." });
+// Анімація «як робити» для кожної вправи: cloud/web/public/fitness/anim/<id>.gif
+// (генерує tools/fitness-anim/make_gifs.py; тест перевіряє, що файл є для кожного id).
+for (const e of EXERCISES) e.anim = `/fitness/anim/${e.id}.gif`;
 const exById = Object.fromEntries(EXERCISES.map((e) => [e.id, e]));
 
 // ── Тренування ───────────────────────────────────────────────────────────────
@@ -209,6 +214,8 @@ const DAILY = {
     "Кругові рухи плечима, тазом, колінами — по 10",
     "Надворі: вис на турніку 2 × 20–30 с",
   ],
+  // ті самі пункти — id вправ, щоб показати анімацію (порядок як у morning)
+  morningEx: ["cat_cow", "bird_dog", "glute_bridge", "hip_flexor", "joint_circles", "hang"],
   stepsGoal: (week) => (week >= 2 ? 10000 : 8000),
   measure: (dow) => {
     const m = ["Вага щоранку натщесерце"];
@@ -313,7 +320,7 @@ function renderWorkout(key, week, tests, rounds) {
     items: w.items.map((it) => {
       const ex = exById[it.ex];
       const dose = week >= 2 && it.w2 ? it.w2 : it.w1;
-      return { ex: it.ex, name: ex?.name || it.ex, how: ex?.how || "", tags: ex?.tags || [], dose: fill(dose, tests), rest: it.rest || "" };
+      return { ex: it.ex, name: ex?.name || it.ex, how: ex?.how || "", tags: ex?.tags || [], anim: ex?.anim || null, dose: fill(dose, tests), rest: it.rest || "" };
     }),
   };
 }
@@ -334,7 +341,7 @@ function planFor(date, tests = {}, override = null) {
     overridden: !!override,
     note,
     workouts: keys.map((k) => renderWorkout(k, week, tests, base?.rounds)).filter(Boolean),
-    daily: { morning: DAILY.morning, stepsGoal: DAILY.stepsGoal(week), measure: DAILY.measure(dayOfWeek(date)) },
+    daily: { morning: DAILY.morning, morningEx: DAILY.morningEx, stepsGoal: DAILY.stepsGoal(week), measure: DAILY.measure(dayOfWeek(date)) },
   };
 }
 

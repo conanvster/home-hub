@@ -143,10 +143,12 @@ function PlanWorkout({ w, onLog, onTimer }) {
               <span className="text-gray-500 text-xs w-4">{i + 1}</span>
               <span className="text-white text-sm font-medium">{it.name}</span>
               <span className="text-blue-300 text-sm">{it.dose}</span>
+              {it.anim && open !== i && <span className="text-blue-300/70 text-xs">▶ як робити</span>}
               {it.rest && <span className="text-gray-500 text-xs">відпочинок {it.rest}</span>}
             </button>
             {open === i && (
               <div className="ml-7 mt-1 text-gray-400 text-xs">
+                {it.anim && <div className="mb-1"><ExAnim src={it.anim} name={it.name} /></div>}
                 {it.how}
                 <div className="flex gap-1 mt-1">{it.tags.map((t) => <span key={t} className="bg-gray-700 px-1.5 rounded">{TAGS[t]}</span>)}</div>
               </div>
@@ -210,9 +212,17 @@ function TodayTab({ library, onLog, onTimer, reloadKey }) {
 }
 
 // Щоденний мінімум: згорнуто, коли зарядку вже відмічено, — щоб не займав екран.
+// Анімація «як робити» (GIF з фігуркою; /fitness/anim/<id>.gif)
+function ExAnim({ src, name }) {
+  if (!src) return null;
+  return <img src={src} alt={`Як робити: ${name}`} loading="lazy" width={320} height={240}
+    className="rounded-lg border border-gray-700 bg-gray-900 w-full max-w-[320px] h-auto" />;
+}
+
 function DailyMinimum({ plan }) {
   const done = !!plan.day?.morningDone;
   const [open, setOpen] = useState(!done);
+  const [show, setShow] = useState(null);
   useEffect(() => { setOpen(!done); }, [done]);
   const steps = plan.day?.steps;
   return (
@@ -226,7 +236,16 @@ function DailyMinimum({ plan }) {
       </button>
       {open && (
         <div className="mt-2">
-          <ol className="list-decimal ml-5 text-sm text-gray-300">{plan.daily.morning.map((m) => <li key={m}>{m}</li>)}</ol>
+          <ol className="list-decimal ml-5 text-sm text-gray-300">{plan.daily.morning.map((m, i) => {
+            const id = plan.daily.morningEx?.[i];
+            return (
+              <li key={m}>
+                {id ? <button type="button" className="text-left hover:text-white" onClick={() => setShow(show === id ? null : id)}>
+                  {m} <span className="text-blue-300 text-xs whitespace-nowrap">{show === id ? "▲ сховати" : "▶ як робити"}</span></button> : m}
+                {show === id && <div className="my-2"><ExAnim src={`/fitness/anim/${id}.gif`} name={m} /></div>}
+              </li>
+            );
+          })}</ol>
           <p className="text-sm text-gray-300 mt-2">👣 Кроки: ≥ {plan.daily.stepsGoal.toLocaleString("uk-UA")}{steps != null && <span className={steps >= plan.daily.stepsGoal ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}</p>
           <p className="text-sm text-gray-300 mt-1">📋 Заміри: {plan.daily.measure.join("; ")}</p>
         </div>
@@ -544,6 +563,7 @@ function LibraryTab({ library }) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {list.map((e) => (
           <div key={e.id} className={card}>
+            {e.anim && <div className="mb-2"><ExAnim src={e.anim} name={e.name} /></div>}
             <div className="text-white font-medium">{e.name}</div>
             <div className="text-gray-400 text-sm mt-1">{e.how}</div>
             <div className="flex flex-wrap gap-1 mt-2 text-xs">

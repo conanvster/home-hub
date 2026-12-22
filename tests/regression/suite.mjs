@@ -417,6 +417,11 @@ async function fitnessChecks() {
     check("fitness без токена 401", (await cloud("GET", "/api/fitness/plan")).status === 401);
     const lib = await cloud("GET", "/api/fitness/library", { token: T.f1 });
     check("library: вправи й тренування", lib.status === 200 && lib.data.exercises?.length > 20 && lib.data.workouts?.upperA, desc(lib));
+    // 23.12.2026: анімація «як робити» для кожної вправи (файли — cloud/web/public/fitness/anim)
+    check("library: у кожної вправи є анімація", lib.data?.exercises?.every((e) => /^\/fitness\/anim\/[a-z0-9_]+\.gif$/.test(e.anim)), desc(lib));
+    const pa = await cloud("GET", "/api/fitness/plan?date=2026-12-24", { token: T.f1 });
+    check("plan: ранкові вправи з id для анімації", pa.data?.daily?.morningEx?.length === pa.data?.daily?.morning?.length
+      && pa.data?.workouts?.[0]?.items?.every((i) => i.anim), desc(pa));
     const pr = await cloud("GET", "/api/fitness/profile", { token: T.f1 });
     check("profile: типові цілі 96/50/12", pr.status === 200 && pr.data.goals?.weight === 96 && pr.data.goals?.pushups === 50 && pr.data.goals?.pullups === 12, desc(pr));
   });
