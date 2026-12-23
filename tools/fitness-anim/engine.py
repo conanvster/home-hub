@@ -31,7 +31,7 @@ L = {"torso": 62, "neck": 9, "head": 11, "ua": 30, "fa": 28, "th": 37, "sh": 36,
 
 K = 1.0                          # масштаб фігурки (для вправ з руками над головою)
 
-BASE = dict(t=90, h=None, c=0, a1n=-90, a2n=-90, a1f=-90, a2f=-90,
+BASE = dict(t=90, h=None, c=0, nk=1.0, a1n=-90, a2n=-90, a1f=-90, a2f=-90,
             l1n=-90, l2n=-90, l1f=-90, l2f=-90, fn=0, ff=0, hip=(160, 120))
 
 
@@ -65,7 +65,7 @@ def skeleton(q):
     mx, my = hx + dx / 2, hy + dy / 2
     nx, ny = _v(q["t"] + 90, q["c"])
     pts["mid"] = (mx + nx, my + ny)
-    hx2, hy2 = _v(q["h"], L["neck"] * K + L["head"] * K)
+    hx2, hy2 = _v(q["h"], (L["neck"] * K + L["head"] * K) * q.get("nk", 1.0))   # nk < 1 — голова «до грудей» (вид спереду)
     pts["head"] = (sh[0] + hx2, sh[1] + hy2)
     for s in ("n", "f"):
         e = _v(q["a1" + s], L["ua"] * K); el = (sh[0] + e[0], sh[1] + e[1])
@@ -149,6 +149,7 @@ def interp(p0, p1, u):
     for k in ("t", "h", "a1n", "a2n", "a1f", "a2f", "l1n", "l2n", "l1f", "l2f", "fn", "ff"):
         q[k] = _lerp_ang(p0[k], p1[k], u)
     q["c"] = p0["c"] + (p1["c"] - p0["c"]) * u
+    q["nk"] = p0.get("nk", 1.0) + (p1.get("nk", 1.0) - p0.get("nk", 1.0)) * u
     return q
 
 

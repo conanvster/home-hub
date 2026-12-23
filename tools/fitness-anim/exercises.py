@@ -40,25 +40,45 @@ EX["hip_flexor"] = dict(title="Розтяжка згиначів стегна", 
 def _leg_to(ax):          # нога пряма від таза до нерухомої стопи (вид спереду)
     return lambda p: -90 + math.degrees(math.asin(max(-1, min(1, (ax - p["hip"][0]) / 73))))
 FRONT = dict(t=90, a1n=-100, a2n=-100, a1f=-80, a2f=-80, fn=180, ff=0)
-JC_ARMS, JC_HIPS, JC_KNEES = [], [], []
+JC_HEAD, JC_ARMS, JC_HIPS, JC_KNEES = [], [], [], []
+# голова: півкола спереду (вухо → підборіддя до грудей → інше вухо), без закидання назад — так безпечніше для шиї
+_HEAD_ARC = [(38, 1.0), (58, 0.7), (90, 0.38), (122, 0.7), (142, 1.0)]
+_hs = _HEAD_ARC + _HEAD_ARC[-2::-1] + _HEAD_ARC[1:]          # вправо → вліво → вправо → вліво
+for k, (h, nk) in enumerate(_hs):
+    JC_HEAD.append((P(FRONT, hip=(160, 120), h=h, nk=nk, a1n=-132, a2n=-72, a1f=-48, a2f=-108,
+                      l1n=_leg_to(148), l2n=_leg_to(148), l1f=_leg_to(172), l2f=_leg_to(172), lift=0),
+                    0.3 if k else 0.7, 0.25 if h in (38, 142) else 0,
+                    "1 · Голова: півкола вухо → груди → вухо ×5"))
+NH = len(JC_HEAD)
 for k in range(17):                                   # плечі: 2 кола руками, вид збоку
     a = -90 + 45 * k
     JC_ARMS.append((P(STAND, a1n=a, a2n=a, a1f=a + 3, a2f=a + 3, pin=("anklen", 160, None)), 0.22 if k else 0.6,
-                    0.3 if k in (0, 16) else 0, "1 · Плечі: великі кола руками ↻ ×10"))
+                    0.3 if k in (0, 16) else 0, "2 · Плечі: великі кола руками ↻ ×10"))
 for k in range(17):                                   # таз: 2 кола, руки на поясі, вид спереду
     ph = math.radians(45 * k)
     hx = 160 + 10 * math.cos(ph)
     JC_HIPS.append((P(FRONT, hip=(hx, 120), t=90 - 7 * math.cos(ph), a1n=-132, a2n=-72, a1f=-48, a2f=-108,
                       l1n=_leg_to(148), l2n=_leg_to(148), l1f=_leg_to(172), l2f=_leg_to(172), lift=0),
-                    0.26 if k else 0.7, 0.3 if k in (0, 16) else 0, "2 · Таз: кола, руки на поясі ↻ ×10"))
+                    0.26 if k else 0.7, 0.3 if k in (0, 16) else 0, "3 · Таз: кола, руки на поясі ↻ ×10"))
 for k in range(17):                                   # коліна: 2 кола, вид збоку, напівприсід, руки на колінах
     ph = math.radians(45 * k)
     JC_KNEES.append((P(STAND, t=52, h=40, l1n=-38 + 18 * math.cos(ph), l2n=-104 + 10 * math.sin(ph),
                        l1f=-36 + 18 * math.cos(ph), l2f=-102 + 10 * math.sin(ph), ikn="kneen", ikf="kneef",
                        pin=("anklen", 175, None)),
-                     0.26 if k else 0.7, 0.3 if k in (0, 16) else 0, "3 · Коліна: кола, руки на колінах ↻ ×10"))
+                     0.26 if k else 0.7, 0.3 if k in (0, 16) else 0, "4 · Коліна: кола, руки на колінах ↻ ×10"))
 
 def jc_guide(d, pts, z, i):
+    if i < NH:    # голова: дуга під підборіддям — шлях центру голови; назад не закидати
+        K = math.dist(pts["hip"], pts["sh"]) / 62
+        R = 20 * K
+        cx, cy = pts["sh"]
+        arc = [(38 + 104 * k / 24, 1 - 0.62 * math.sin(math.pi * k / 24)) for k in range(25)]
+        # шлях центру голови, опущений на радіус голови — дуга видна під підборіддям, а не під самою головою
+        path = [(cx + 1.25 * R * nk * math.cos(math.radians(h)), cy - R * nk * math.sin(math.radians(h)) + 14 * K) for h, nk in arc]
+        for k in range(0, 24, 2):
+            d.line([(path[k][0] * z, path[k][1] * z), (path[k + 1][0] * z, path[k + 1][1] * z)], fill=(96, 165, 250), width=2 * z)
+        return
+    i -= NH
     if i <= 16:   # руки: коло навколо плеча
         cx, cy = pts["sh"]; r = 58
     elif i <= 33: # таз
@@ -75,8 +95,25 @@ def jc_guide(d, pts, z, i):
         d.line([((cx + rx * math.cos(a0)) * z, (cy + ry * math.sin(a0)) * z),
                 ((cx + rx * math.cos(a1)) * z, (cy + ry * math.sin(a1)) * z)], fill=(96, 165, 250), width=2 * z)
 
-EX["joint_circles"] = dict(title="Кругові рухи суглобами", hl=["arms"], props=jc_guide,
-                           keys=JC_ARMS + JC_HIPS + JC_KNEES)
+def jc_head_hl(d, pts, z, i):
+    """У частині «Голова» робоча зона — шия й голова (помаранчеві), руки на поясі — звичайні."""
+    if i >= NH:
+        return
+    w = 7 * z
+    def line(a, b, col):
+        A = (a[0] * z, a[1] * z); B = (b[0] * z, b[1] * z)
+        d.line([A, B], fill=col, width=w)
+        for P in (A, B):
+            d.ellipse([P[0] - w / 2, P[1] - w / 2, P[0] + w / 2, P[1] + w / 2], fill=col)
+    for a, b in [("sh", "elbown"), ("elbown", "handn"), ("sh", "elbowf"), ("elbowf", "handf")]:
+        line(pts[a], pts[b], NEAR)
+    hx, hy = pts["head"]; sx, sy = pts["sh"]
+    line((sx, sy), (sx + (hx - sx) * 0.35, sy + (hy - sy) * 0.35), HL)
+    r = 11 * (math.dist(pts["hip"], pts["sh"]) / 62) * z
+    d.ellipse([hx * z - r, hy * z - r, hx * z + r, hy * z + r], fill=HL)
+
+EX["joint_circles"] = dict(title="Кругові рухи суглобами", hl=["arms"], props=jc_guide, after=jc_head_hl,
+                           keys=JC_HEAD + JC_ARMS + JC_HIPS + JC_KNEES)
 
 BARY = 34
 HANG = dict(t=90, h=95, a1n=84, a2n=84, a1f=86, a2f=86, l1n=-100, l2n=-165, l1f=-98, l2f=-163, fn=-120, ff=-120,
