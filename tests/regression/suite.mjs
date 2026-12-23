@@ -552,6 +552,22 @@ async function fitnessChecks() {
   });
 
   let wid;
+  await step("форма: ціль кроків за реальним темпом", async () => {
+    // окремий користувач f2 і дати поза фазою 1 — щоб не зачепити інші перевірки
+    const p0 = await cloud("GET", "/api/fitness/plan?date=2027-03-01", { token: T.f2 });
+    check("кроки: без записів — ціль програми 10000", p0.data?.daily?.stepsGoal === 10000 && !p0.data.daily.stepsNote, desc(p0));
+    await cloud("PUT", "/api/fitness/days/2027-03-01", { token: T.f2, body: { steps: 700 } });
+    const p1 = await cloud("GET", "/api/fitness/plan?date=2027-03-02", { token: T.f2 });
+    check("кроки: 700 → ціль 3000 з поясненням", p1.data?.daily?.stepsGoal === 3000 && /700/.test(p1.data.daily.stepsNote || ""), desc(p1));
+    await cloud("PUT", "/api/fitness/days/2027-03-02", { token: T.f2, body: { steps: 6000 } });
+    const p2 = await cloud("GET", "/api/fitness/plan?date=2027-03-03", { token: T.f2 });
+    check("кроки: середнє 3350 → 5000", p2.data?.daily?.stepsGoal === 5000, desc(p2));
+    await cloud("PUT", "/api/fitness/days/2027-03-03", { token: T.f2, body: { steps: 30000 } });
+    const p3 = await cloud("GET", "/api/fitness/plan?date=2027-03-04", { token: T.f2 });
+    check("кроки: не більше цілі програми", p3.data?.daily?.stepsGoal === 10000 && !p3.data.daily.stepsNote, desc(p3));
+    check("кроки: свій день не входить у середнє", (await cloud("GET", "/api/fitness/plan?date=2027-03-01", { token: T.f2 })).data?.daily?.stepsGoal === 10000);
+  });
+
   await step("форма: журнал і тести", async () => {
     const t = await cloud("POST", "/api/fitness/workouts", { token: T.f1, body: {
       date: "2026-12-23", type: "testUpper", place: "подвір'я", durationMin: 60, hrAvg: 112, hrMax: 141, knee: 0, back: 1, feeling: 4,

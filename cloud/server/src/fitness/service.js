@@ -102,7 +102,25 @@ async function planFor(userId, date) {
     FitnessWorkout.find({ userId, date }).sort({ createdAt: 1 }).lean(),
     FitnessCheck.findOne({ userId, date }).lean(),
   ]);
+  plan.daily = { ...plan.daily, ...(await stepsGoalFor(userId, date, plan.daily.stepsGoal)) };
   return { ...plan, tests, coachNote: profile.coachNote, day: day || null, done, checks: checks?.done || [] };
+}
+
+// Ціль кроків росте від реального: середнє за 7 днів до дати + 1 500, не менше 3 000 і не більше
+// цілі програми (8 000 / 10 000). Немає записаних кроків — ціль програми. Недосяжна ціль ігнорується,
+// тому сходинки: з 700 кроків → 3 000, далі щодня підлаштовується під те, що виходить.
+const STEPS_FLOOR = 3000, STEPS_ADD = 1500;
+async function stepsGoalFor(userId, date, programGoal) {
+  const from = new Date(Date.parse(date + "T12:00:00Z") - 7 * 864e5).toISOString().slice(0, 10);
+  const days = await FitnessDay.find({ userId, date: { $gte: from, $lt: date }, steps: { $ne: null } }, { steps: 1 }).lean();
+  const vals = days.map((d) => d.steps).filter((v) => typeof v === "number");
+  if (!vals.length) return { stepsGoal: programGoal, stepsProgramGoal: programGoal, stepsNote: "" };
+  const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  const goal = Math.min(programGoal, Math.max(STEPS_FLOOR, Math.ceil((avg + STEPS_ADD) / 500) * 500));
+  const note = goal < programGoal
+    ? `Ціль за твоїм темпом: у середньому ${avg.toLocaleString("uk-UA")} за ${vals.length} дн. → ${goal.toLocaleString("uk-UA")} (ціль програми ${programGoal.toLocaleString("uk-UA")}). Найпростіше — 10 хв пішки після кожного прийому їжі.`
+    : "";
+  return { stepsGoal: goal, stepsProgramGoal: programGoal, stepsNote: note, stepsAvg7: avg };
 }
 
 // ── Відмітки «зроблено» ──────────────────────────────────────────────────────

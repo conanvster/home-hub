@@ -344,7 +344,7 @@ function DailyMinimum({ plan, onCheck, onTimer }) {
                   </button>
                 ) : (
                   <span className={`flex-1 text-sm ${isDone(it) ? "text-gray-500 line-through" : "text-gray-300"}`}>
-                    {it.text}{it.key === "steps" && steps != null && <span className={stepsOk ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}
+                    {it.text}{it.key === "steps" && steps != null && <span className={stepsOk ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}{it.key === "steps" && d.stepsNote && <span className="block text-xs text-gray-400">{d.stepsNote}</span>}
                   </span>
                 )}
                 <ToolBtn tool={it.tool} title={it.text} onTimer={onTimer} />
