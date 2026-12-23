@@ -7,6 +7,7 @@ const ZoneEvent = require("../models/ZoneEvent");
 const ZoneState = require("../models/ZoneState");
 const SyncState = require("../models/SyncState");
 const { relinkChat } = require("./chatRelink");
+const { syncChat } = require("./chatSync");
 
 const CLOUD_URL = process.env.CLOUD_URL || "https://mytracking.com.ua";
 const SYNC_SECRET = process.env.SYNC_SECRET;
@@ -67,6 +68,8 @@ async function syncFromCloud() {
   if (userDocs.length) await User.insertMany(userDocs, { ordered: false });
   console.log(`[Sync] Users: ${data.users.length}`);
   await relinkChat().catch((e) => console.error("[Chat] Перепривʼязка не вдалась:", e.message));
+  // чат — після перепривʼязки, щоб у хмару пішли вже поточні id користувачів
+  await syncChat().catch((e) => console.error("[Chat] Синхронізація з хмарою не вдалась:", e.message));
 
   // GPS логи — інкрементально
   const { count, items: logs } = data.logs;

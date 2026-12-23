@@ -18,6 +18,9 @@ services:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
     restart: unless-stopped
     env_file: ./server/.env
+    volumes:
+      # файли-вкладення чату (services/chatFiles.js)
+      - chat_files:/app/data/chat
     ports:
       - "3001:3001"
       - "8090:8090"
@@ -54,6 +57,7 @@ services:
 
 volumes:
   mongo_data:
+  chat_files:
   certbot_certs:
   certbot_www:
 

@@ -7,6 +7,9 @@ const TelegramMessage = require("../models/TelegramMessage");
 const User = require("../models/User");
 const ZoneEvent = require("../models/ZoneEvent");
 const ZoneState = require("../models/ZoneState");
+const ChatMessage = require("../models/ChatMessage");
+const chatFiles = require("../services/chatFiles");
+const { mergeRemote, afterCursor } = require("../services/chatMerge");
 
 function syncAuth(req, res, next) {
   const secret = req.headers["x-sync-secret"];
@@ -104,6 +107,70 @@ router.post("/restore/logs", syncAuth, express.json({ limit: "50mb" }), async (r
   }
 
   res.json({ ok: true, inserted, total: items.length });
+});
+
+// ── Чат: двобічна синхронізація з локальним сервером ─────────────────────────
+// Локальний сервер (192.168.1.34) сам ходить сюди: надсилає свої зміни (POST), забирає
+// хмарні (GET), довантажує файли вкладень (PUT/GET files). Повідомлення мають однаковий _id
+// на обох серверах; видалення — м'яке (deletedAt), тож теж доходить синхронізацією.
+const CHAT_BATCH = 500;
+
+// GET /api/sync/chat?since=ISO&sinceId=<_id> — зміни після курсору, разом з видаленими
+router.get("/chat", syncAuth, async (req, res) => {
+  try {
+    const { since, sinceId } = req.query;
+    if (sinceId && !/^[a-f0-9]{24}$/.test(String(sinceId))) return res.status(400).json({ error: "sinceId некоректний" });
+    const items = await ChatMessage.find(afterCursor(since, sinceId))
+      .sort({ updatedAt: 1, _id: 1 }).limit(CHAT_BATCH).lean();
+    res.json({ count: items.length, batch: CHAT_BATCH, items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/sync/chat { items } → { merged, missingFiles: [fileId] } — файли, яких тут ще немає
+router.post("/chat", syncAuth, express.json({ limit: "20mb" }), async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 2000) : [];
+  const stats = { inserted: 0, updated: 0, same: 0, failed: 0 };
+  const missingFiles = [];
+  for (const it of items) {
+    try {
+      stats[await mergeRemote(ChatMessage, it)]++;
+      const f = it.attachment?.fileId;
+      if (f && !it.deletedAt && chatFiles.FILE_ID.test(f) && !chatFiles.exists(f)) missingFiles.push(f);
+    } catch (e) {
+      stats.failed++;
+      console.error(`[sync/chat] ${it?._id}: ${e.message}`);
+    }
+  }
+  res.json({ ok: true, ...stats, missingFiles });
+});
+
+async function liveAttachment(fileId) {
+  if (!chatFiles.FILE_ID.test(fileId)) return null;
+  return ChatMessage.findOne({ "attachment.fileId": fileId, deletedAt: null }).lean();
+}
+
+// GET /api/sync/chat/files/:fileId — файл вкладення для локального сервера
+router.get("/chat/files/:fileId", syncAuth, async (req, res) => {
+  const msg = await liveAttachment(req.params.fileId).catch(() => null);
+  if (!msg || !chatFiles.exists(req.params.fileId)) return res.status(404).json({ error: "Файл не знайдено" });
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.sendFile(chatFiles.filePath(req.params.fileId), { cacheControl: false });
+});
+
+// PUT /api/sync/chat/files/:fileId — файл вкладення з локального сервера (повідомлення вже надіслано)
+router.put("/chat/files/:fileId", syncAuth, express.raw({ type: () => true, limit: chatFiles.MAX_BYTES }), async (req, res) => {
+  try {
+    const msg = await liveAttachment(req.params.fileId);
+    if (!msg) return res.status(404).json({ error: "Немає повідомлення з таким файлом" });
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf?.length || buf.length !== msg.attachment.size) return res.status(400).json({ error: "Розмір файлу не збігається" });
+    chatFiles.writeFile(req.params.fileId, buf);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 module.exports = router;

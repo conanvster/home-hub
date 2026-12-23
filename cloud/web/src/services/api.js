@@ -141,6 +141,22 @@ export const api = {
   sendChatMessage: (text, recipientId) =>
     request("/chat/messages", { method: "POST", body: JSON.stringify({ text, recipientId: recipientId || null }) }),
   getChatUnread: () => request("/chat/unread"),
+  deleteChatMessage: (id) => request(`/chat/messages/${id}`, { method: "DELETE" }),
+  // Файл іде тілом запиту як є (не multipart); назва й тип — у заголовках
+  uploadChatFile: (file, recipientId, text) => {
+    const qs = new URLSearchParams();
+    if (recipientId) qs.set("recipientId", recipientId);
+    if (text) qs.set("text", text);
+    return request(`/chat/files?${qs}`, {
+      method: "POST",
+      body: file,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-File-Name": encodeURIComponent(file.name || "файл"),
+        "X-File-Type": file.type || "application/octet-stream",
+      },
+    });
+  },
 
   // App settings
   getSettings: () => request("/settings"),

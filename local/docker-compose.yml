@@ -23,6 +23,8 @@ services:
     volumes:
       # APK мобільного застосунку («📲 Застосунок» в адмінці); файли поза git
       - ./data/app:/app/data/app
+      # файли-вкладення чату (services/chatFiles.js)
+      - ./data/chat:/app/data/chat
     depends_on:
       - mongo
     networks:

@@ -10,7 +10,7 @@
 import net from "node:net";
 import fs from "node:fs";
 import { io } from "socket.io-client";
-import { MongoClient } from "mongodb";
+import { MongoClient, ObjectId } from "mongodb";
 import crypto from "node:crypto";
 
 const CLOUD = process.env.CLOUD_URL || "http://cloud:3001";
@@ -90,6 +90,26 @@ async function login(base, email, password) {
   const r = await api(base, "POST", "/api/auth/login", { body: { email, password } });
   return r.data?.token || null;
 }
+
+
+// Сирий запит (файли чату): тіло — Buffer, відповідь — Buffer + заголовки
+async function rawReq(base, method, path, { body, token, headers = {} } = {}) {
+  const r = await fetch(base + path, {
+    method,
+    headers: { ...(token ? { Authorization: "Bearer " + token } : {}), ...headers },
+    body,
+  });
+  const buf = Buffer.from(await r.arrayBuffer());
+  let data = null;
+  try { data = JSON.parse(buf.toString("utf8")); } catch {}
+  return { status: r.status, buf, data, type: r.headers.get("content-type") || "", disp: r.headers.get("content-disposition") || "" };
+}
+const uploadChat = (base, token, buf, name, mime, qs = "") => rawReq(base, "POST", "/api/chat/files" + qs, {
+  token, body: buf,
+  headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(name), "X-File-Type": mime },
+});
+const textsOf = (r) => (Array.isArray(r?.data) ? r.data.map((m) => m.text) : []);
+const chronological = (list) => Array.isArray(list) && list.every((m, i) => i === 0 || new Date(list[i - 1].createdAt) <= new Date(m.createdAt));
 
 let mongo, db;
 async function openDb() {
@@ -314,6 +334,83 @@ async function full() {
     check("пошук користувачів", us.status === 200 && us.data.length === 1 && us.data[0].email === "b@reg.test", desc(us));
   });
   for (const s of Object.values(sockets)) s?.s?.close();
+
+  // 23.12.2026: порядок і дати, видалення свого повідомлення, файли-вкладення
+  await step("чат: порядок", async () => {
+    const now = Date.now();
+    // вставка «не по черзі»: пізніше вставлене має старіший час
+    await db.collection("chatmessages").insertMany([
+      { senderId: new ObjectId(id.b), senderEmail: "b@reg.test", recipientId: null, text: "порядок-2", read: false, deletedAt: null, createdAt: new Date(now - 60000), updatedAt: new Date(now - 60000) },
+      { senderId: new ObjectId(id.a), senderEmail: "a@reg.test", recipientId: null, text: "порядок-1", read: false, deletedAt: null, createdAt: new Date(now - 120000), updatedAt: new Date(now - 120000) },
+    ]);
+    await cloud("POST", "/api/chat/messages", { token: T.a, body: { text: "порядок-3" } });
+    const gm = await cloud("GET", "/api/chat/messages", { token: T.c });
+    const t = textsOf(gm).filter((x) => x.startsWith("порядок-") || x === "загальне-1");
+    check("чат: хронологічно — старі вгорі, нові внизу", JSON.stringify(t) === JSON.stringify(["порядок-1", "порядок-2", "загальне-1", "порядок-3"]), JSON.stringify(t));
+    check("чат: createdAt не спадає", chronological(gm.data), desc(gm));
+    const lim = await cloud("GET", "/api/chat/messages?limit=2", { token: T.c });
+    check("чат: limit бере НАЙНОВІШІ й теж хронологічно", JSON.stringify(textsOf(lim)) === JSON.stringify(["загальне-1", "порядок-3"]), desc(lim));
+  });
+
+  await step("чат: видалення", async () => {
+    const m = await cloud("POST", "/api/chat/messages", { token: T.a, body: { text: "видалити-мене" } });
+    const mid = m.data?._id;
+    check("видалення: чуже 403", (await cloud("DELETE", "/api/chat/messages/" + mid, { token: T.b })).status === 403);
+    check("видалення: без входу 401", (await cloud("DELETE", "/api/chat/messages/" + mid)).status === 401);
+    check("видалення: кривий id 404", (await cloud("DELETE", "/api/chat/messages/xyz", { token: T.a })).status === 404);
+    const d = await cloud("DELETE", "/api/chat/messages/" + mid, { token: T.a });
+    check("видалення: своє 200", d.status === 200, desc(d));
+    check("видалення: зникло з загального чату", !textsOf(await cloud("GET", "/api/chat/messages", { token: T.c })).includes("видалити-мене"));
+    check("видалення: повторно 404", (await cloud("DELETE", "/api/chat/messages/" + mid, { token: T.a })).status === 404);
+    const row = await db.collection("chatmessages").findOne({ _id: new ObjectId(mid) });
+    check("видалення: м'яке — deletedAt є, текст прибрано", row?.deletedAt instanceof Date && row.text === "", JSON.stringify(row));
+    const pm = await cloud("POST", "/api/chat/messages", { token: T.a, body: { text: "особисте-для-видалення", recipientId: id.b } });
+    check("видалення: чуже особисте третій особі 404", (await cloud("DELETE", "/api/chat/messages/" + pm.data?._id, { token: T.c })).status === 404);
+    check("видалення: отримувач не видаляє чуже 403", (await cloud("DELETE", "/api/chat/messages/" + pm.data?._id, { token: T.b })).status === 403);
+    await cloud("DELETE", "/api/chat/messages/" + pm.data?._id, { token: T.a });
+    const un = await cloud("GET", "/api/chat/unread", { token: T.b });
+    check("видалення: видалене не рахується непрочитаним", un.status === 200 && !un.data.some((x) => String(x._id) === id.a), desc(un));
+  });
+
+  await step("чат: файли", async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(3000)]);
+    const up = await uploadChat(CLOUD, T.a, png, "фото дня.png", "image/png", "?text=" + encodeURIComponent("підпис"));
+    const att = up.data?.attachment;
+    check("файли: завантаження 201", up.status === 201 && att?.name === "фото дня.png" && att?.size === png.length && att?.mime === "image/png", `${up.status} ${up.buf.toString().slice(0, 200)}`);
+    check("файли: url з токеном ?ct=", /^\/api\/chat\/files\/[a-f0-9]{24}\?ct=/.test(att?.url || ""), att?.url);
+    check("файли: підпис у тексті", up.data?.text === "підпис");
+    const dl = await rawReq(CLOUD, "GET", att?.url || "/x");
+    check("файли: скачування за ?ct= без входу", dl.status === 200 && dl.buf.equals(png), `${dl.status} ${dl.buf.length}`);
+    check("файли: картинка — inline, image/png", dl.type.startsWith("image/png") && dl.disp.startsWith("inline"), `${dl.type} | ${dl.disp}`);
+    const bare = att ? `/api/chat/files/${att.fileId}` : "/x";
+    check("файли: без токена й входу 401", (await rawReq(CLOUD, "GET", bare)).status === 401);
+    check("файли: кривий ct 401", (await rawReq(CLOUD, "GET", bare + "?ct=abc")).status === 401);
+    check("файли: звичайний JWT як ct не діє", (await rawReq(CLOUD, "GET", bare + "?ct=" + encodeURIComponent(T.a))).status === 401);
+    check("файли: сесія учасника (загальний чат) 200", (await rawReq(CLOUD, "GET", bare, { token: T.c })).status === 200);
+    const ctTok = new URLSearchParams((att?.url || "?").split("?")[1]).get("ct");
+    check("файли: ct не є сесією (GET messages 401)", (await cloud("GET", "/api/chat/messages", { token: ctTok })).status === 401);
+
+    const html = Buffer.from("<script>alert(1)</script>");
+    const h = await uploadChat(CLOUD, T.a, html, "evil.html", "text/html", "?recipientId=" + id.b);
+    const hatt = h.data?.attachment;
+    check("файли: особисте з файлом 201", h.status === 201 && h.data?.recipientId === id.b, desc(h));
+    check("файли: ct одного файлу не відкриває інший", (await rawReq(CLOUD, "GET", `/api/chat/files/${hatt?.fileId}?ct=${encodeURIComponent(ctTok)}`)).status === 401);
+    const hd = await rawReq(CLOUD, "GET", hatt?.url || "/x");
+    check("файли: html віддається лише як завантаження", hd.status === 200 && hd.disp.startsWith("attachment") && !hd.type.includes("html"), `${hd.type} | ${hd.disp}`);
+    check("файли: чужий особистий файл третій особі 404", (await rawReq(CLOUD, "GET", `/api/chat/files/${hatt?.fileId}`, { token: T.c })).status === 404);
+    check("файли: отримувач бачить особистий файл", (await rawReq(CLOUD, "GET", `/api/chat/files/${hatt?.fileId}`, { token: T.b })).status === 200);
+    check("файли: порожній 400", (await uploadChat(CLOUD, T.a, Buffer.alloc(0), "x.txt", "text/plain")).status === 400);
+    check("файли: без входу 401", (await uploadChat(CLOUD, null, Buffer.from("x"), "x.txt", "text/plain")).status === 401);
+    const big = await uploadChat(CLOUD, T.a, Buffer.alloc(20 * 1024 * 1024 + 1), "big.bin", "application/octet-stream");
+    check("файли: понад 20 МБ — 413 JSON", big.status === 413 && /20 МБ/.test(big.data?.error || ""), `${big.status} ${big.buf.toString().slice(0, 120)}`);
+    const gm = await cloud("GET", "/api/chat/messages", { token: T.c });
+    const inList = (gm.data || []).find((m) => m._id === up.data?._id);
+    check("файли: у списку — вкладення з url", inList?.attachment?.fileId === att?.fileId && inList?.attachment?.url === att?.url, desc(gm));
+    const del = await cloud("DELETE", "/api/chat/messages/" + up.data?._id, { token: T.a });
+    check("файли: видалення повідомлення з файлом", del.status === 200 && (await rawReq(CLOUD, "GET", att?.url || "/x")).status === 404);
+    await cloud("DELETE", "/api/chat/messages/" + h.data?._id, { token: T.a });
+    await cloud("GET", "/api/chat/messages?recipientId=" + id.a, { token: T.b }); // b прочитав усе від a
+  });
 
   await step("задачі", async () => {
     const c0 = await cloud("GET", "/api/tasks/categories", { token: T.a });
@@ -692,6 +789,52 @@ async function localPhase() {
     const ok = await cloud("GET", "/api/fitness/profile", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": uid1 } });
     check("cloud форма: секрет + id → дані саме цього користувача", ok.status === 200 && ok.data.coachNote === "з хмари", desc(ok));
     check("cloud: x-sync-secret не відкриває інші модулі", (await cloud("GET", "/api/tasks", { headers: { "x-sync-secret": SYNC_SECRET, "x-hub-user-id": uid1 } })).status === 401);
+  });
+
+
+  // 23.12.2026: чат локального сайту й хмари (мобільний) — одна переписка: двобічна синхронізація
+  await step("local: чат ↔ хмара", async () => {
+    const [[e1, p1], [e2, p2]] = creds;
+    const L1 = await login(LOCAL, e1, p1), L2 = await login(LOCAL, e2, p2);
+    const C1 = await login(CLOUD, e1, p1);
+    const trigger = async () => waitFor(async () => (await local("POST", "/api/sync/trigger")).status === 200, 20000);
+
+    const fromCloud = await cloud("POST", "/api/chat/messages", { token: C1, body: { text: "з-хмари" } });
+    const fromHome = await local("POST", "/api/chat/messages", { token: L1, body: { text: "з-дому" } });
+    check("local чат: синхронізація 200", await trigger());
+    const lg = await local("GET", "/api/chat/messages", { token: L1 });
+    const cg = await cloud("GET", "/api/chat/messages", { token: C1 });
+    check("local чат: хмарне повідомлення дійшло додому (той самий _id)", (lg.data || []).some((m) => m._id === fromCloud.data?._id && m.text === "з-хмари"), desc(lg));
+    check("local чат: домашнє повідомлення дійшло в хмару (той самий _id)", (cg.data || []).some((m) => m._id === fromHome.data?._id && m.text === "з-дому"), desc(cg));
+    check("local чат: хронологічно", chronological(lg.data), desc(lg));
+
+    check("local чат: чуже повідомлення не видалити 403", (await local("DELETE", "/api/chat/messages/" + fromHome.data?._id, { token: L2 })).status === 403);
+    check("local чат: видалення в хмарі 200", (await cloud("DELETE", "/api/chat/messages/" + fromCloud.data?._id, { token: C1 })).status === 200);
+    check("local чат: видалення вдома 200", (await local("DELETE", "/api/chat/messages/" + fromHome.data?._id, { token: L1 })).status === 200);
+    check("local чат: синхронізація після видалень", await trigger());
+    check("local чат: видалене в хмарі зникло вдома", !textsOf(await local("GET", "/api/chat/messages", { token: L1 })).includes("з-хмари"));
+    check("local чат: видалене вдома зникло в хмарі", !textsOf(await cloud("GET", "/api/chat/messages", { token: C1 })).includes("з-дому"));
+
+    const homeFile = crypto.randomBytes(5000);
+    const hu = await uploadChat(LOCAL, L1, homeFile, "звіт.pdf", "application/pdf");
+    check("local файли: завантаження вдома 201", hu.status === 201 && hu.data?.attachment?.size === 5000, `${hu.status} ${hu.buf.toString().slice(0, 160)}`);
+    const hdl = await rawReq(LOCAL, "GET", hu.data?.attachment?.url || "/x");
+    check("local файли: скачування вдома за ?ct=", hdl.status === 200 && hdl.buf.equals(homeFile) && hdl.disp.startsWith("attachment"), `${hdl.status} ${hdl.disp}`);
+    check("local файли: без токена 401", (await rawReq(LOCAL, "GET", `/api/chat/files/${hu.data?.attachment?.fileId}`)).status === 401);
+    const cloudFile = crypto.randomBytes(7000);
+    const cu = await uploadChat(CLOUD, C1, cloudFile, "з телефона.jpg", "image/jpeg");
+    check("local файли: синхронізація", await trigger());
+    const cl = await cloud("GET", "/api/chat/messages", { token: C1 });
+    const hm = (cl.data || []).find((m) => m._id === hu.data?._id);
+    const cdl = await rawReq(CLOUD, "GET", hm?.attachment?.url || "/x");
+    check("local файли: домашній файл доступний у хмарі", cdl.status === 200 && cdl.buf.equals(homeFile), `${cdl.status} ${desc(cl)}`);
+    const ll = await local("GET", "/api/chat/messages", { token: L1 });
+    const cm = (ll.data || []).find((m) => m._id === cu.data?._id);
+    const ldl = await rawReq(LOCAL, "GET", cm?.attachment?.url || "/x");
+    check("local файли: хмарний файл довантажується вдома", ldl.status === 200 && ldl.buf.equals(cloudFile) && ldl.type.startsWith("image/jpeg"), `${ldl.status} ${ldl.type}`);
+    await cloud("DELETE", "/api/chat/messages/" + cu.data?._id, { token: C1 });
+    check("local файли: синхронізація видалення", await trigger());
+    check("local файли: видалене в хмарі — файл удома 404", (await rawReq(LOCAL, "GET", cm?.attachment?.url || "/x")).status === 404);
   });
 
   await appChecks(creds);

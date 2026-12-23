@@ -4,6 +4,7 @@ const cors = require("cors");
 const cron = require("node-cron");
 const { connect } = require("./config/mongo");
 const { syncFromCloud } = require("./services/sync");
+const { syncChat } = require("./services/chatSync");
 const auth = require("./middleware/auth");
 
 const app = express();
@@ -26,7 +27,7 @@ app.use("/api/backup",   auth, require("./routes/backup"));
 app.use("/api/push",     auth, require("./routes/push"));
 app.use("/api/tasks",    auth, require("./routes/tasks"));
 app.use("/api/ha",       require("./routes/ha").haAuth(auth), require("./routes/ha"));
-app.use("/api/chat",     auth, require("./routes/chat"));
+app.use("/api/chat",     require("./routes/chat").chatAuth(auth), require("./routes/chat"));
 app.use("/api/agent",    auth, require("./routes/agent"));
 app.use("/api/kb",       auth, require("./routes/kb"));
 app.use("/api/fitness",  auth, require("./routes/fitness")); // проксі в хмару
@@ -46,6 +47,9 @@ async function main() {
   // Cron розклад
   cron.schedule(SYNC_CRON, () => syncFromCloud().catch(console.error));
   console.log(`[Sync] Scheduled: ${SYNC_CRON}`);
+  // Чат між локальним сайтом і хмарою (мобільний застосунок) — частіше за загальну синхронізацію
+  const CHAT_SYNC_CRON = process.env.CHAT_SYNC_CRON || "* * * * *";
+  cron.schedule(CHAT_SYNC_CRON, () => syncChat().catch((e) => console.error("[Chat] синхронізація:", e.message)));
 
   app.listen(PORT, () => console.log(`[Server] Running on port ${PORT}`));
 }
