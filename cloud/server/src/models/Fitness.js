@@ -51,6 +51,7 @@ const workoutSchema = new Schema({
     note:     { type: String, default: "" },
   }],
   durationMin: num, hrAvg: num, hrMax: num,
+  // knee/back — біль 0–10 (0 — не болить), doms — крепатура 0–10, feeling — «як пройшло» 1–5 (1 — дуже важко, 5 — легко)
   knee: num, back: num, doms: num, feeling: num,
   test: {
     pullups: num, pushups: num, plankSec: num,
