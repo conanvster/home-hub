@@ -478,6 +478,59 @@ async function fitnessChecks() {
     check("workout DELETE чужий 404", (await cloud("DELETE", `/api/fitness/workouts/${wid}`, { token: T.f2 })).status === 404);
     check("workouts: чужі не видно", (await cloud("GET", "/api/fitness/workouts", { token: T.f2 })).data?.length === 0);
     check("workout DELETE кривий id 400", (await cloud("DELETE", "/api/fitness/workouts/xyz", { token: T.f1 })).status === 400);
+    // 23.12.2026: власник випадково додав «Тести верху» двічі — дубль видаляється, чужий — ні, оригінал лишається
+    const dup = await cloud("POST", "/api/fitness/workouts", { token: T.f1, body: { date: "2026-12-23", type: "testUpper", comment: "дубль" } });
+    check("workout: дубль створено (попередження — на клієнті)", dup.status === 201, desc(dup));
+    const sameDay = await cloud("GET", "/api/fitness/workouts?from=2026-12-23&to=2026-12-23", { token: T.f1 });
+    check("workouts за дату: видно обидва записи (для попередження про дубль)", sameDay.data?.filter?.((x) => x.type === "testUpper").length === 2, desc(sameDay));
+    check("workout DELETE дубля чужим 404", (await cloud("DELETE", `/api/fitness/workouts/${dup.data?._id}`, { token: T.f2 })).status === 404);
+    const delDup = await cloud("DELETE", `/api/fitness/workouts/${dup.data?._id}`, { token: T.f1 });
+    check("workout DELETE свого дубля 200", delDup.status === 200 && delDup.data?.ok, desc(delDup));
+    const after = await cloud("GET", "/api/fitness/workouts?from=2026-12-23&to=2026-12-23", { token: T.f1 });
+    check("workout: після видалення дубля лишився оригінал", after.data?.length === 1 && after.data[0]._id === wid, desc(after));
+    check("workout DELETE вже видаленого 404", (await cloud("DELETE", `/api/fitness/workouts/${dup.data?._id}`, { token: T.f1 })).status === 404);
+  });
+
+  await step("форма: відмітки «зроблено» й інструменти заміру", async () => {
+    const p = await cloud("GET", "/api/fitness/plan?date=2026-12-29", { token: T.f1 });
+    check("plan: checks порожній масив", Array.isArray(p.data?.checks) && p.data.checks.length === 0, desc(p));
+    const items = p.data?.workouts?.[0]?.items || [];
+    const tool = (id) => items.find((i) => i.ex === id)?.tool;
+    check("tool: «стілець» — утримання 3 × 45 с", tool("wall_sit")?.kind === "hold" && tool("wall_sit").sec === 45 && tool("wall_sit").sets === 3, JSON.stringify(tool("wall_sit")));
+    check("tool: бокова планка — на бік", tool("side_plank")?.kind === "hold" && tool("side_plank").sides === true, JSON.stringify(tool("side_plank")));
+    check("tool: присідання — підходи 4 × 12, відпочинок 90 с", tool("box_squat")?.kind === "sets" && tool("box_squat").sets === 4 && tool("box_squat").reps === 12 && tool("box_squat").rest === 90, JSON.stringify(tool("box_squat")));
+    check("tool: ходьба — секундомір", tool("walk_z2")?.kind === "stopwatch");
+    check("tool: ранкова зарядка — інструмент для кожного пункту", p.data?.daily?.morningTools?.length === p.data?.daily?.morningEx?.length
+      && p.data.daily.morningTools[3]?.kind === "hold" && p.data.daily.morningTools[3].sec === 30 && p.data.daily.morningTools[3].sides, JSON.stringify(p.data?.daily?.morningTools));
+    const lib = await cloud("GET", "/api/fitness/library", { token: T.f1 });
+    check("library: інструмент у кожної вправи", lib.data?.exercises?.every((e) => ["hold", "stopwatch", "sets", "ladder"].includes(e.tool?.kind)));
+    const t1 = (await cloud("GET", "/api/fitness/plan?date=2026-12-23", { token: T.f1 })).data?.workouts?.[0]?.items?.find((i) => i.ex === "plank")?.tool;
+    check("tool: планка в тесті «на максимум» — секундомір", t1?.kind === "stopwatch", JSON.stringify(t1));
+
+    const D = "2026-12-29";
+    const c1 = await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "m:cat_cow", done: true } });
+    check("checks PUT 200", c1.status === 200 && c1.data?.done?.includes("m:cat_cow"), desc(c1));
+    await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "m:cat_cow", done: true } });
+    await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "w:legsA:3", done: true } });
+    const g = await cloud("GET", `/api/fitness/checks/${D}`, { token: T.f1 });
+    check("checks: повторна відмітка не дублюється", g.data?.done?.length === 2, desc(g));
+    check("plan: містить відмітки дня", (await cloud("GET", `/api/fitness/plan?date=${D}`, { token: T.f1 })).data?.checks?.length === 2);
+    check("checks: інша дата порожня", (await cloud("GET", "/api/fitness/checks/2026-12-30", { token: T.f1 })).data?.done?.length === 0);
+    check("checks: в іншого користувача порожньо", (await cloud("GET", `/api/fitness/checks/${D}`, { token: T.f2 })).data?.done?.length === 0);
+    const un = await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "w:legsA:3", done: false } });
+    check("checks: зняти відмітку", un.status === 200 && un.data?.done?.length === 1 && !un.data.done.includes("w:legsA:3"), desc(un));
+    check("checks: кривий ключ 400", (await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "$where", done: true } })).status === 400);
+    check("checks: ключ-оператор 400", (await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: { $ne: 1 }, done: true } })).status === 400);
+    check("checks: done-рядок 400", (await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "steps", done: "так" } })).status === 400);
+    check("checks: крива дата 400", (await cloud("GET", "/api/fitness/checks/2026-13-45", { token: T.f1 })).status === 400);
+    check("checks без токена 401", (await cloud("GET", `/api/fitness/checks/${D}`)).status === 401);
+    // уся зарядка відмічена → «Ранкова зарядка» дня = true; зняли пункт → false
+    let last;
+    for (const id of p.data.daily.morningEx) last = await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: `m:${id}`, done: true } });
+    check("checks: уся зарядка → morningDone", last.data?.day?.morningDone === true && (await cloud("GET", `/api/fitness/plan?date=${D}`, { token: T.f1 })).data?.day?.morningDone === true, desc(last));
+    const off = await cloud("PUT", `/api/fitness/checks/${D}`, { token: T.f1, body: { key: "m:hang", done: false } });
+    check("checks: зняли пункт зарядки → morningDone false", off.data?.day?.morningDone === false, desc(off));
+    check("checks: у колекції userId власника", (await db.collection("fitnesschecks").countDocuments({ date: D })) === 1);
   });
 
   await step("форма: корекція плану, профіль, прогрес", async () => {
@@ -673,6 +726,12 @@ async function localPhase() {
     check("local форма: чужі тренування не видно", !(await local("GET", "/api/fitness/workouts", { token: L2 })).data?.some?.((x) => x._id === w.data?._id));
     check("local форма: чуже тренування PUT 404", (await local("PUT", `/api/fitness/workouts/${w.data?._id}`, { token: L2, body: { date: "2026-12-25" } })).status === 404);
     check("local форма: чуже тренування DELETE 404", (await local("DELETE", `/api/fitness/workouts/${w.data?._id}`, { token: L2 })).status === 404);
+    const lc = await local("PUT", "/api/fitness/checks/2026-12-25", { token: L1, body: { key: "steps", done: true } });
+    check("local форма: відмітка «зроблено» через локальний сайт", lc.status === 200 && lc.data?.done?.includes("steps"), desc(lc));
+    check("local форма: відмітку видно з хмари (телефон)", (await cloud("GET", "/api/fitness/checks/2026-12-25", { token: C1 })).data?.done?.includes("steps"));
+    check("local форма: чужі відмітки не видно", (await local("GET", "/api/fitness/checks/2026-12-25", { token: L2 })).data?.done?.length === 0);
+    const ldel = await local("DELETE", `/api/fitness/workouts/${w.data?._id}`, { token: L1 });
+    check("local форма: своє тренування DELETE 200", ldel.status === 200 && !(await cloud("GET", "/api/fitness/workouts", { token: C1 })).data?.some?.((x) => x._id === w.data?._id), desc(ldel));
     check("local форма: x-hub-user-id від клієнта не підміняє користувача",
       !(await local("GET", "/api/fitness/days", { token: L2, headers: { "x-hub-user-id": String(me1.data?._id), "x-sync-secret": SYNC_SECRET } })).data?.some?.((x) => x.note === "з локального"));
     check("local форма: хмарний токен (мобільний) теж працює через local", (await local("GET", "/api/fitness/profile", { token: C1 })).data?.coachNote === "з хмари");

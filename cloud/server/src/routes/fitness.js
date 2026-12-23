@@ -2,7 +2,7 @@
 const router = require("express").Router();
 const auth = require("../middleware/auth");
 const mongoose = require("mongoose");
-const { FitnessDay, FitnessWorkout } = require("../models/Fitness");
+const { FitnessDay, FitnessWorkout, FitnessCheck } = require("../models/Fitness");
 const P = require("../fitness/program");
 const S = require("../fitness/service");
 
@@ -140,6 +140,27 @@ router.put("/days/:date", wrap(async (req, res) => {
     { upsert: true, new: true },
   );
   res.json(day);
+}));
+
+// Відмітки «зроблено сьогодні»: пункти щоденного мінімуму й вправи плану (синхронно веб ↔ телефон)
+router.get("/checks/:date", wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!S.isDate(date)) return res.status(400).json({ error: "date" });
+  const doc = await FitnessCheck.findOne({ userId: req.user.id, date }).lean();
+  res.json({ date, done: doc?.done || [] });
+}));
+
+router.put("/checks/:date", wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!S.isDate(date)) return res.status(400).json({ error: "date" });
+  const { key, done } = req.body || {};
+  if (typeof key !== "string" || !S.CHECK_KEY_RE.test(key)) return res.status(400).json({ error: "key" });
+  if (typeof done !== "boolean") return res.status(400).json({ error: "done: true/false" });
+  if (done) {
+    const cur = await FitnessCheck.findOne({ userId: req.user.id, date }).select("done").lean();
+    if ((cur?.done?.length || 0) >= 200) return res.status(400).json({ error: "Забагато відміток за день" });
+  }
+  res.json(await S.setCheck(req.user.id, date, key, done));
 }));
 
 // Журнал тренувань

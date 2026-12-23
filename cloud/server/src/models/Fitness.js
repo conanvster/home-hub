@@ -28,7 +28,7 @@ const daySchema = new Schema({
   weight: num, restingHr: num, bpSys: num, bpDia: num,
   waist: num, chest: num, thigh: num, biceps: num,
   steps: num, sleepH: num, waterL: num,
-  // самопочуття (0–10, energy 1–5)
+  // самопочуття: knee/back/stomach/doms — біль 0–10 (0 — немає, 10 — дуже сильний); energy 1–5 (1 — виснажений, 5 — повний сил)
   knee: num, kneeSwelling: { type: Boolean, default: null },
   back: num, backRadiates: { type: Boolean, default: null },
   stomach: num, doms: num, energy: num,
@@ -59,8 +59,18 @@ const workoutSchema = new Schema({
   comment: { type: String, default: "" },
 }, { timestamps: true });
 
+// Відмітки «зроблено» за день: пункти щоденного мінімуму (m:<id вправи>, steps, measure:<n>)
+// і вправи плану (w:<ключ тренування>:<номер>). Один документ на користувача й дату.
+const checkSchema = new Schema({
+  userId: uid,
+  date:   { type: String, required: true },     // YYYY-MM-DD
+  done:   [{ type: String }],
+}, { timestamps: true });
+checkSchema.index({ userId: 1, date: 1 }, { unique: true });
+
 module.exports = {
   FitnessProfile: mongoose.models.FitnessProfile || mongoose.model("FitnessProfile", profileSchema),
   FitnessDay:     mongoose.models.FitnessDay     || mongoose.model("FitnessDay", daySchema),
   FitnessWorkout: mongoose.models.FitnessWorkout || mongoose.model("FitnessWorkout", workoutSchema),
+  FitnessCheck:   mongoose.models.FitnessCheck   || mongoose.model("FitnessCheck", checkSchema),
 };
