@@ -568,6 +568,30 @@ async function fitnessChecks() {
     check("кроки: свій день не входить у середнє", (await cloud("GET", "/api/fitness/plan?date=2027-03-01", { token: T.f2 })).data?.daily?.stepsGoal === 10000);
   });
 
+  await step("форма: додатково зробив", async () => {
+    const d = "2027-03-10";
+    const p0 = await cloud("GET", `/api/fitness/plan?date=${d}`, { token: T.f2 });
+    const opts = p0.data?.extras?.options || [];
+    check("додатково: у плані список вправ (відтискання, підтягування, планка, вис)", ["pushup", "pullup", "plank", "hang"].every((x) => opts.some((o) => o.ex === x)) && p0.data.extras.items.length === 0, desc(p0));
+    const a = await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "pushup", reps: 12 } });
+    check("додатково: відтискання 12 → 201", a.status === 201 && a.data?.items?.[0]?.reps === 12, desc(a));
+    await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "pushup", reps: "10" } });
+    const h = await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "hang", sec: 25 } });
+    const tp = h.data?.totals?.find((t) => t.ex === "pushup"), th = h.data?.totals?.find((t) => t.ex === "hang");
+    check("додатково: підсумок 22 відтискання за 2 підходи, вис 25 с", tp?.reps === 22 && tp?.sets === 2 && th?.sec === 25 && th?.reps === 0, desc(h));
+    check("додатково: невідома вправа 400", (await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "rm_rf", reps: 1 } })).status === 400);
+    check("додатково: вис без секунд 400", (await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "hang", reps: 5 } })).status === 400);
+    check("додатково: оператор Mongo 400", (await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "pushup", reps: { $gt: 0 } } })).status === 400);
+    check("додатково: 0 повторів 400", (await cloud("POST", "/api/fitness/extras", { token: T.f2, body: { date: d, ex: "pushup", reps: 0 } })).status === 400);
+    check("додатково: чужі не видно", (await cloud("GET", `/api/fitness/extras/${d}`, { token: T.f1 })).data?.items?.length === 0);
+    const id = h.data.items.find((x) => x.ex === "hang")._id;
+    check("додатково: DELETE чужим 404", (await cloud("DELETE", `/api/fitness/extras/${id}`, { token: T.f1 })).status === 404);
+    const del = await cloud("DELETE", `/api/fitness/extras/${id}`, { token: T.f2 });
+    check("додатково: DELETE → лишились 2 відтискання", del.status === 200 && del.data?.items?.length === 2 && !del.data.totals.some((t) => t.ex === "hang"), desc(del));
+    const p1 = await cloud("GET", `/api/fitness/plan?date=${d}`, { token: T.f2 });
+    check("додатково: план дня повертає записи", p1.data?.extras?.items?.length === 2, desc(p1));
+  });
+
   await step("форма: журнал і тести", async () => {
     const t = await cloud("POST", "/api/fitness/workouts", { token: T.f1, body: {
       date: "2026-12-23", type: "testUpper", place: "подвір'я", durationMin: 60, hrAvg: 112, hrMax: 141, knee: 0, back: 1, feeling: 4,

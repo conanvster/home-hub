@@ -1,5 +1,5 @@
 // Спільна логіка модуля «Форма» для REST і AI-агента.
-const { FitnessProfile, FitnessDay, FitnessWorkout, FitnessCheck } = require("../models/Fitness");
+const { FitnessProfile, FitnessDay, FitnessWorkout, FitnessCheck, FitnessExtra } = require("../models/Fitness");
 const P = require("./program");
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -97,13 +97,43 @@ async function planFor(userId, date) {
   const [profile, tests] = await Promise.all([getProfile(userId), latestTests(userId, date)]);
   const override = profile.overrides.find((o) => o.date === date) || null;
   const plan = P.planFor(date, tests, override);
-  const [day, done, checks] = await Promise.all([
+  const [day, done, checks, extras] = await Promise.all([
     FitnessDay.findOne({ userId, date }).lean(),
     FitnessWorkout.find({ userId, date }).sort({ createdAt: 1 }).lean(),
     FitnessCheck.findOne({ userId, date }).lean(),
+    FitnessExtra.find({ userId, date }).sort({ createdAt: 1 }).lean(),
   ]);
   plan.daily = { ...plan.daily, ...(await stepsGoalFor(userId, date, plan.daily.stepsGoal)) };
-  return { ...plan, tests, coachNote: profile.coachNote, day: day || null, done, checks: checks?.done || [] };
+  return {
+    ...plan, tests, coachNote: profile.coachNote, day: day || null, done, checks: checks?.done || [],
+    extras: { options: P.extrasOptions(tests), items: extras.map(extraOut), totals: extraTotals(extras) },
+  };
+}
+
+// ── «Додатково зробив» ───────────────────────────────────────────────────────
+const extraOut = (e) => ({ _id: String(e._id), ex: e.ex, name: P.EXTRAS.find((x) => x.ex === e.ex)?.name || e.ex, reps: e.reps ?? null, sec: e.sec ?? null, at: e.createdAt });
+// Підсумок за день по вправі: підходи й сума (повторів або секунд)
+function extraTotals(list) {
+  const out = {};
+  for (const e of list) {
+    const t = out[e.ex] || (out[e.ex] = { ex: e.ex, name: P.EXTRAS.find((x) => x.ex === e.ex)?.name || e.ex, sets: 0, reps: 0, sec: 0 });
+    t.sets += 1; t.reps += e.reps || 0; t.sec += e.sec || 0;
+  }
+  return Object.values(out);
+}
+function sanitizeExtra(body = {}) {
+  const errors = [];
+  if (!isDate(body.date)) errors.push("date");
+  const opt = P.EXTRAS.find((x) => x.ex === body.ex);
+  if (!opt) errors.push("ex");
+  const v = n(opt?.unit === "sec" ? body.sec : body.reps, 1, opt?.unit === "sec" ? 3600 : 500);
+  if (opt && (v === undefined || v === null)) errors.push(opt.unit === "sec" ? "sec" : "reps");
+  if (errors.length) return { errors };
+  return { errors, e: { date: body.date, ex: opt.ex, reps: opt.unit === "reps" ? v : null, sec: opt.unit === "sec" ? v : null } };
+}
+async function extrasFor(userId, date) {
+  const list = await FitnessExtra.find({ userId, date }).sort({ createdAt: 1 }).lean();
+  return { date, items: list.map(extraOut), totals: extraTotals(list) };
 }
 
 // Ціль кроків росте від реального: середнє за 7 днів до дати + 1 500, не менше 3 000 і не більше
@@ -198,4 +228,4 @@ async function summary(userId) {
   };
 }
 
-module.exports = { CHECK_KEY_RE, setCheck, isDate, sanitizeDay, sanitizeWorkout, getProfile, latestTests, planFor, summary, DAY_FIELDS };
+module.exports = { sanitizeExtra, extrasFor, extraTotals, CHECK_KEY_RE, setCheck, isDate, sanitizeDay, sanitizeWorkout, getProfile, latestTests, planFor, summary, DAY_FIELDS };

@@ -400,7 +400,33 @@ function planFor(date, tests = {}, override = null) {
   };
 }
 
+// «Додатково зробив»: вправи понад план протягом дня (за бажанням). unit: reps — повтори, sec — секунди.
+// hint — орієнтир на один підхід «не до відмови» з останніх тестів (метод частих легких підходів).
+const EXTRAS = [
+  { ex: "pushup", name: "Відтискання", unit: "reps" },
+  { ex: "pullup", name: "Підтягування", unit: "reps" },
+  { ex: "plank", name: "Планка", unit: "sec" },
+  { ex: "hang", name: "Вис на турніку", unit: "sec" },
+  { ex: "side_plank", name: "Бокова планка", unit: "sec" },
+  { ex: "dead_bug", name: "«Мертвий жук»", unit: "reps" },
+  { ex: "bird_dog", name: "«Птах-собака»", unit: "reps" },
+  { ex: "box_squat", name: "Присідання", unit: "reps" },
+  { ex: "calf_raise", name: "Підйоми на носки", unit: "reps" },
+];
+const EXTRA_IDS = EXTRAS.map((e) => e.ex);
+function extrasOptions(tests = {}) {
+  const half = (v, k, lo) => (typeof v === "number" && v > 0 ? Math.max(lo, Math.round(v * k)) : null);
+  const hints = {
+    pushup: half(tests.pushups, 0.4, 3) ? `${half(tests.pushups, 0.4, 3)} за раз` : "8–12 за раз",
+    pullup: half(tests.pullups, 0.5, 1) ? `${half(tests.pullups, 0.5, 1)} за раз` : "1–2 за раз",
+    plank: half(tests.plankSec, 0.5, 15) ? `${half(tests.plankSec, 0.5, 15)} с` : "20–40 с",
+    hang: "20–30 с", side_plank: "20 с на бік", dead_bug: "8 на бік", bird_dog: "6 на бік", box_squat: "10–15", calf_raise: "15–20",
+  };
+  return EXTRAS.map((e) => ({ ...e, hint: hints[e.ex] || "", anim: EXERCISES.find((x) => x.id === e.ex)?.anim || null }));
+}
+
 module.exports = {
+  EXTRAS, EXTRA_IDS, extrasOptions,
   EXERCISES, WORKOUTS, SCHEDULE, PHASE, ZONES, SAFETY, INFO,
   DEFAULT_GOALS, DEFAULT_BASELINE, planFor, pullReps, pushReps, ladders, toolFor, restSec, DAILY,
   WORKOUT_KEYS: Object.keys(WORKOUTS),

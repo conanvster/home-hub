@@ -277,6 +277,7 @@ function TodayTab({ library, onLog, onTimer, onEdit, reloadKey }) {
             )}
           </div>
           <DailyMinimum plan={plan} onCheck={check} onTimer={onTimer} />
+          {plan.extras && <ExtrasBlock date={date} extras={plan.extras} onChange={(x) => setPlan((p) => ({ ...p, extras: { ...p.extras, ...x } }))} />}
           <DayMetrics date={date} day={plan.day} onSaved={(d) => setPlan({ ...plan, day: d })} />
           {plan.done.length > 0 && (
             <div className={card}>
@@ -285,6 +286,68 @@ function TodayTab({ library, onLog, onTimer, onEdit, reloadKey }) {
             </div>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+// «Додатково зробив»: підходи понад план протягом дня — вибрав вправу, вписав скільки, «Додати».
+const fmtExtra = (x) => (x.sec != null ? `${x.sec} с` : `${x.reps}`);
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" }) : "");
+function ExtrasBlock({ date, extras, onChange }) {
+  const opts = extras.options || [];
+  const [ex, setEx] = useState(opts[0]?.ex || "");
+  const [val, setVal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const opt = opts.find((o) => o.ex === ex) || opts[0];
+  async function add(e) {
+    e.preventDefault();
+    const v = Number(String(val).replace(",", "."));
+    if (!opt || !(v > 0)) { setErr(opt?.unit === "sec" ? "Скільки секунд?" : "Скільки разів?"); return; }
+    setBusy(true); setErr("");
+    try { onChange(await api.fitAddExtra({ date, ex: opt.ex, [opt.unit === "sec" ? "sec" : "reps"]: v })); setVal(""); }
+    catch (x) { setErr(x.message); } finally { setBusy(false); }
+  }
+  async function del(x) {
+    try { onChange(await api.fitDeleteExtra(x._id)); } catch (e2) { setErr(e2.message); }
+  }
+  return (
+    <div className={card}>
+      <h3 className="text-white text-base font-semibold">➕ Додатково зробив <span className="text-gray-400 text-xs font-normal">за бажанням, понад план</span></h3>
+      {extras.totals?.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {extras.totals.map((t) => (
+            <span key={t.ex} className="bg-green-900/40 border border-green-800 text-green-200 rounded-full px-2 py-0.5 text-xs">
+              {t.name}: {t.sec ? `${t.sec} с` : `${t.reps}`} · {t.sets} підх.
+            </span>
+          ))}
+        </div>
+      )}
+      <form onSubmit={add} className="flex flex-wrap items-end gap-2 mt-2">
+        <Field label="Вправа" className="min-w-[11rem] flex-1">
+          <select className={inputCls} value={opt?.ex || ""} onChange={(e) => setEx(e.target.value)}>
+            {opts.map((o) => <option key={o.ex} value={o.ex}>{o.name}</option>)}
+          </select>
+        </Field>
+        <Field label={opt?.unit === "sec" ? "Секунд" : "Разів"} className="w-24">
+          <input className={inputCls} inputMode="numeric" value={val} onChange={(e) => setVal(e.target.value)} placeholder={opt?.unit === "sec" ? "30" : "10"} />
+        </Field>
+        <button className={btn} disabled={busy}>Додати</button>
+      </form>
+      {opt?.hint && <p className="text-gray-400 text-xs mt-1">Орієнтир на раз: {opt.hint}, не до відмови. Видих на зусиллі, без затримки дихання.</p>}
+      <Err text={err} />
+      {extras.items?.length > 0 && (
+        <ul className="mt-2 flex flex-col">
+          {[...extras.items].reverse().map((x) => (
+            <li key={x._id} className="flex items-center gap-2 border-t border-gray-700/60 py-1 text-sm">
+              <span className="text-gray-500 text-xs w-11">{fmtTime(x.at)}</span>
+              <span className="text-gray-200 flex-1">{x.name}</span>
+              <span className="text-blue-300">{fmtExtra(x)}</span>
+              <button type="button" className="text-gray-500 hover:text-red-400 px-1" aria-label={`Видалити: ${x.name} ${fmtExtra(x)}`} onClick={() => del(x)}>✕</button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -344,7 +407,7 @@ function DailyMinimum({ plan, onCheck, onTimer }) {
                   </button>
                 ) : (
                   <span className={`flex-1 text-sm ${isDone(it) ? "text-gray-500 line-through" : "text-gray-300"}`}>
-                    {it.text}{it.key === "steps" && steps != null && <span className={stepsOk ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}{it.key === "steps" && d.stepsNote && <span className="block text-xs text-gray-400">{d.stepsNote}</span>}
+                    {it.text}{it.key === "steps" && steps != null && <span className={stepsOk ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}{it.key === "steps" && plan.daily.stepsNote && <span className="block text-xs text-gray-400">{plan.daily.stepsNote}</span>}
                   </span>
                 )}
                 <ToolBtn tool={it.tool} title={it.text} onTimer={onTimer} />

@@ -69,7 +69,18 @@ const checkSchema = new Schema({
 }, { timestamps: true });
 checkSchema.index({ userId: 1, date: 1 }, { unique: true });
 
+// «Додатково зробив»: один запис — один підхід понад план (ex з program.EXTRAS, reps або sec).
+const extraSchema = new Schema({
+  userId: uid,
+  date:   { type: String, required: true },     // YYYY-MM-DD
+  ex:     { type: String, required: true },
+  reps:   num,
+  sec:    num,
+}, { timestamps: true });
+extraSchema.index({ userId: 1, date: 1 });
+
 module.exports = {
+  FitnessExtra:   mongoose.models.FitnessExtra   || mongoose.model("FitnessExtra", extraSchema),
   FitnessProfile: mongoose.models.FitnessProfile || mongoose.model("FitnessProfile", profileSchema),
   FitnessDay:     mongoose.models.FitnessDay     || mongoose.model("FitnessDay", daySchema),
   FitnessWorkout: mongoose.models.FitnessWorkout || mongoose.model("FitnessWorkout", workoutSchema),

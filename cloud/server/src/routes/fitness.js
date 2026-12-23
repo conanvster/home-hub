@@ -2,7 +2,7 @@
 const router = require("express").Router();
 const auth = require("../middleware/auth");
 const mongoose = require("mongoose");
-const { FitnessDay, FitnessWorkout, FitnessCheck } = require("../models/Fitness");
+const { FitnessDay, FitnessWorkout, FitnessCheck, FitnessExtra } = require("../models/Fitness");
 const P = require("../fitness/program");
 const S = require("../fitness/service");
 
@@ -161,6 +161,27 @@ router.put("/checks/:date", wrap(async (req, res) => {
     if ((cur?.done?.length || 0) >= 200) return res.status(400).json({ error: "Забагато відміток за день" });
   }
   res.json(await S.setCheck(req.user.id, date, key, done));
+}));
+
+// «Додатково зробив»: підходи понад план (відтискання, підтягування, планка, вис…)
+router.get("/extras/:date", wrap(async (req, res) => {
+  if (!S.isDate(req.params.date)) return res.status(400).json({ error: "date" });
+  res.json(await S.extrasFor(req.user.id, req.params.date));
+}));
+
+router.post("/extras", wrap(async (req, res) => {
+  const { e, errors } = S.sanitizeExtra(req.body);
+  if (errors.length) return res.status(400).json({ error: "Невалідні поля", fields: errors });
+  if (await FitnessExtra.countDocuments({ userId: req.user.id, date: e.date }) >= 200) return res.status(400).json({ error: "Забагато записів за день" });
+  await FitnessExtra.create({ ...e, userId: req.user.id });
+  res.status(201).json(await S.extrasFor(req.user.id, e.date));
+}));
+
+router.delete("/extras/:id", wrap(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: "id" });
+  const doc = await FitnessExtra.findOneAndDelete({ _id: req.params.id, userId: req.user.id }).lean();
+  if (!doc) return res.status(404).json({ error: "Not found" });
+  res.json(await S.extrasFor(req.user.id, doc.date));
 }));
 
 // Журнал тренувань

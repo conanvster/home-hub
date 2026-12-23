@@ -4,7 +4,7 @@ const auth = require("../middleware/auth");
 const User = require("../models/User");
 const Task = require("../models/Task");
 const KanbanSettings = require("../models/KanbanSettings");
-const { FitnessDay, FitnessWorkout } = require("../models/Fitness");
+const { FitnessDay, FitnessWorkout, FitnessExtra } = require("../models/Fitness");
 const FP = require("../fitness/program");
 const FS = require("../fitness/service");
 
@@ -222,15 +222,19 @@ async function executeTool(name, input, userId) {
     if (name === "fitness_read") {
       const days = Math.min(60, Math.max(1, Number(input.days) || 14));
       const from = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
-      const [sum, dayDocs, workouts] = await Promise.all([
+      const [sum, dayDocs, workouts, extraDocs] = await Promise.all([
         FS.summary(userId),
         FitnessDay.find({ userId, date: { $gte: from } }).sort({ date: 1 }).lean(),
         FitnessWorkout.find({ userId, date: { $gte: from } }).sort({ date: 1 }).lean(),
+        FitnessExtra.find({ userId, date: { $gte: from } }).sort({ date: 1, createdAt: 1 }).lean(),
       ]);
+      const extras = {};
+      for (const e of extraDocs) (extras[e.date] ||= []).push(e);
       const strip = (o) => Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== null && v !== "" && !["_id", "__v", "userId", "createdAt", "updatedAt"].includes(k)));
       return JSON.stringify({
         goals: sum.goals, baseline: sum.baseline, current: sum.current, progress: sum.progress, tests: sum.tests, coachNote: sum.coachNote,
         days: dayDocs.map(strip),
+        extras: Object.entries(extras).map(([date, list]) => ({ date, done: FS.extraTotals(list).map((t) => `${t.name}: ${t.sets} підх., ${t.reps ? t.reps + " повт." : t.sec + " с"}`) })),
         workouts: workouts.map((w) => ({ ...strip(w), exercises: w.exercises?.map((e) => `${e.name}: ${e.sets?.join("-") || ""}${e.holdSec?.length ? " утр. " + e.holdSec.join("/") + " с" : ""}${e.weightKg ? " @" + e.weightKg + " кг" : ""}`) })),
       });
     }
