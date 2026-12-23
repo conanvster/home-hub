@@ -1,5 +1,5 @@
 // Спільна логіка модуля «Форма» для REST і AI-агента.
-const { FitnessProfile, FitnessDay, FitnessWorkout } = require("../models/Fitness");
+const { FitnessProfile, FitnessDay, FitnessWorkout, FitnessCheck } = require("../models/Fitness");
 const P = require("./program");
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -97,11 +97,38 @@ async function planFor(userId, date) {
   const [profile, tests] = await Promise.all([getProfile(userId), latestTests(userId, date)]);
   const override = profile.overrides.find((o) => o.date === date) || null;
   const plan = P.planFor(date, tests, override);
-  const [day, done] = await Promise.all([
+  const [day, done, checks] = await Promise.all([
     FitnessDay.findOne({ userId, date }).lean(),
     FitnessWorkout.find({ userId, date }).sort({ createdAt: 1 }).lean(),
+    FitnessCheck.findOne({ userId, date }).lean(),
   ]);
-  return { ...plan, tests, coachNote: profile.coachNote, day: day || null, done };
+  return { ...plan, tests, coachNote: profile.coachNote, day: day || null, done, checks: checks?.done || [] };
+}
+
+// ── Відмітки «зроблено» ──────────────────────────────────────────────────────
+// Ключі: m:<id ранкової вправи>, steps, measure:<n>, w:<ключ тренування>:<номер вправи>.
+const CHECK_KEY_RE = /^(m:[a-z0-9_]{1,40}|steps|measure:\d{1,2}|w:[A-Za-z0-9_]{1,40}:\d{1,2})$/;
+const MORNING_KEYS = P.DAILY.morningEx.map((id) => `m:${id}`);
+
+// Поставити / зняти відмітку. Коли змінюється пункт зарядки — «Ранкова зарядка» дня
+// (morningDone) стає true, щойно відмічено всі її пункти, і false, якщо один зняли.
+async function setCheck(userId, date, key, done) {
+  const doc = await FitnessCheck.findOneAndUpdate(
+    { userId, date },
+    { [done ? "$addToSet" : "$pull"]: { done: key }, $setOnInsert: { userId, date } },
+    { upsert: true, new: true },
+  ).lean();
+  let day = null;
+  if (key.startsWith("m:")) {
+    const all = MORNING_KEYS.every((k) => doc.done.includes(k));
+    const cur = await FitnessDay.findOne({ userId, date }).select("morningDone").lean();
+    if (all && !cur?.morningDone) {
+      day = await FitnessDay.findOneAndUpdate({ userId, date }, { $set: { morningDone: true }, $setOnInsert: { userId, date } }, { upsert: true, new: true }).lean();
+    } else if (!all && !done && cur?.morningDone) {
+      day = await FitnessDay.findOneAndUpdate({ userId, date }, { $set: { morningDone: false } }, { new: true }).lean();
+    }
+  }
+  return { date, done: doc.done, ...(day ? { day } : {}) };
 }
 
 function avg(a) { return a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null; }
@@ -153,4 +180,4 @@ async function summary(userId) {
   };
 }
 
-module.exports = { isDate, sanitizeDay, sanitizeWorkout, getProfile, latestTests, planFor, summary, DAY_FIELDS };
+module.exports = { CHECK_KEY_RE, setCheck, isDate, sanitizeDay, sanitizeWorkout, getProfile, latestTests, planFor, summary, DAY_FIELDS };

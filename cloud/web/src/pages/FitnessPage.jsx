@@ -27,6 +27,39 @@ function Field({ label, children, className = "" }) {
 }
 function Err({ text }) { return text ? <p className="text-red-400 text-sm">{text}</p> : null; }
 
+// Шкали самопочуття з підписами країв (у даних: біль 0–10, де 0 — не болить; енергія 1–5, де 5 — повний сил).
+// bad: "high" — що більше, то гірше (біль); "low" — що менше, то гірше (енергія, відчуття).
+const SCALES = {
+  pain:    { min: 0, max: 10, lo: "0 — не болить", hi: "10 — дуже болить", bad: "high" },
+  doms:    { min: 0, max: 10, lo: "0 — немає", hi: "10 — дуже сильна", bad: "high" },
+  energy:  { min: 1, max: 5, lo: "1 — виснажений, без сил", hi: "5 — повний енергії", bad: "low" },
+  feeling: { min: 1, max: 5, lo: "1 — дуже важко / погано", hi: "5 — легко, «міг би ще»", bad: "low" },
+};
+function scaleTone(sc, v) {
+  const r = (v - sc.min) / (sc.max - sc.min);
+  const worse = sc.bad === "high" ? r : 1 - r;
+  return worse > 0.6 ? "bg-red-600 text-white" : worse > 0.3 ? "bg-amber-500 text-gray-900" : "bg-green-600 text-white";
+}
+// Ряд кнопок-значень; повторний дотик до вибраного — очистити.
+function Scale({ label, scale, value, onChange }) {
+  const sc = SCALES[scale];
+  const cur = value === "" || value == null ? null : Number(value);
+  const vals = [];
+  for (let v = sc.min; v <= sc.max; v++) vals.push(v);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-gray-400 text-xs">{label}{cur != null && <b className="text-white"> · {cur}</b>}</span>
+      <div className="flex gap-1" role="radiogroup" aria-label={label}>
+        {vals.map((v) => (
+          <button key={v} type="button" role="radio" aria-checked={cur === v} onClick={() => onChange(cur === v ? "" : v)}
+            className={`flex-1 min-w-0 h-8 rounded text-sm font-semibold transition ${cur === v ? scaleTone(sc, v) : "bg-gray-700 text-gray-300 hover:bg-gray-600"}`}>{v}</button>
+        ))}
+      </div>
+      <div className="flex justify-between text-[11px] text-gray-500"><span>{sc.lo}</span><span>{sc.hi}</span></div>
+    </div>
+  );
+}
+
 // ── стоп-сигнали з даних дня ─────────────────────────────────────────────────
 function warnings(day) {
   if (!day) return [];
@@ -46,8 +79,9 @@ const METRIC_GROUPS = [
   { key: "morning", title: "🌅 Ранок", hint: "натще, після туалету", fields: [
     ["weight", "Вага, кг", "0.1"], ["bpSys", "Тиск верх."], ["bpDia", "Тиск ниж."], ["restingHr", "Пульс спокою"]],
     checks: [["morningDone", "Ранкова зарядка"]] },
-  { key: "feel", title: "🩺 Самопочуття", hint: "0 — немає, 10 — дуже сильно", fields: [
-    ["knee", "Коліно 0–10"], ["back", "Поперек 0–10"], ["stomach", "Шлунок 0–10"], ["doms", "Крепатура 0–10"], ["energy", "Енергія 1–5"]],
+  { key: "feel", title: "🩺 Самопочуття", hint: "біль: 0 — не болить, 10 — дуже болить; енергія: 1 — без сил, 5 — повний енергії", fields: [
+    ["energy", "⚡ Енергія", null, "energy"], ["knee", "🦵 Біль у коліні", null, "pain"], ["back", "🧍 Біль у попереку", null, "pain"],
+    ["stomach", "Біль у шлунку", null, "pain"], ["doms", "Крепатура (м'язи болять після тренування)", null, "doms"]],
     checks: [["kneeSwelling", "Набряк коліна"], ["backRadiates", "Поперек віддає в ногу"]] },
   { key: "day", title: "👣 День", fields: [["steps", "Кроки"], ["sleepH", "Сон, год", "0.1"], ["waterL", "Вода, л", "0.1"]] },
   { key: "girth", title: "📐 Обхвати", hint: "раз на тиждень, у неділю", collapsible: true, fields: [
@@ -95,11 +129,17 @@ function DayMetrics({ date, day, onSaved }) {
               </button>
               {open && (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 mt-2">
-                    {g.fields.map(([k, label, step = "1"]) => (
-                      <Field key={k} label={label}><input type="number" step={step} inputMode="decimal" value={f[k]} onChange={set(k)} className={inputCls} /></Field>
-                    ))}
-                  </div>
+                  {g.fields.some((x) => x[3]) ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3 mt-2">
+                      {g.fields.map(([k, label, , scale]) => <Scale key={k} label={label} scale={scale} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} />)}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 mt-2">
+                      {g.fields.map(([k, label, step = "1"]) => (
+                        <Field key={k} label={label}><input type="number" step={step || "1"} inputMode="decimal" value={f[k]} onChange={set(k)} className={inputCls} /></Field>
+                      ))}
+                    </div>
+                  )}
                   {g.checks && (
                     <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-gray-300">
                       {g.checks.map(([k, label]) => (
@@ -122,16 +162,39 @@ function DayMetrics({ date, day, onSaved }) {
   );
 }
 
-function PlanWorkout({ w, onLog, onTimer }) {
+// Відмітка «зроблено» — окрема кнопка, щоб не плутати з «▶ як робити»
+function CheckBtn({ on, onClick, label }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={on} aria-label={`${label}: ${on ? "зроблено" : "не зроблено"}`} onClick={onClick}
+      className={`w-6 h-6 flex-shrink-0 rounded border-2 flex items-center justify-center text-sm font-bold transition ${on ? "bg-green-600 border-green-500 text-white" : "border-gray-500 text-transparent hover:border-green-500"}`}>✓</button>
+  );
+}
+// Інструмент заміру вправи (з сервера: item.tool) → режим таймера
+function toolPreset(tool, title) {
+  if (!tool) return null;
+  if (tool.kind === "stopwatch") return { mode: "stopwatch", opts: {}, title };
+  if (tool.kind === "hold") return { mode: "hold", opts: { hold: tool.sec, sets: tool.sets, rest: tool.rest, sides: tool.sides ? 1 : 0 }, title };
+  if (tool.kind === "ladder") return { mode: "ladder", opts: { ladders: tool.ladders, rest: tool.rest, between: tool.between }, title };
+  return { mode: "sets", opts: { sets: tool.sets, rest: tool.rest, reps: tool.reps || 0, sides: tool.sides ? 1 : 0 }, title };
+}
+const ToolBtn = ({ tool, title, onTimer }) => (tool ? (
+  <button type="button" className="text-xs bg-gray-700 hover:bg-gray-600 rounded px-1.5 py-0.5 flex-shrink-0" title="Відкрити таймер / секундомір для цієї вправи"
+    onClick={() => onTimer(toolPreset(tool, title))}>⏱</button>
+) : null);
+
+function PlanWorkout({ w, onLog, onTimer, checks, onCheck }) {
   const [open, setOpen] = useState(null);
+  const key = (i) => `w:${w.key}:${i}`;
+  const doneN = w.items.filter((_, i) => checks.includes(key(i))).length;
   return (
     <div className={card}>
       <div className="flex flex-wrap items-center gap-2 mb-1">
         <h3 className="text-white font-semibold text-lg">{w.title}</h3>
         {w.minutes > 0 && <span className="text-gray-400 text-sm">~{w.minutes} хв</span>}
         <span className="text-gray-500 text-sm">· {w.place}</span>
+        {w.items.length > 0 && <span className={`text-sm ${doneN === w.items.length ? "text-green-400" : "text-gray-400"}`}>{doneN === w.items.length ? "✓ усе зроблено" : `${doneN}/${w.items.length} зроблено`}</span>}
         <div className="flex-1" />
-        {w.timer && <button className={btnGhost} onClick={() => onTimer(w.timer)}>⏱ Таймер</button>}
+        {w.timer && <button className={btnGhost} onClick={() => onTimer({ mode: "intervals", opts: w.timer, title: w.title })}>⏱ Таймер</button>}
         {w.key !== "rest" && <button className={btn} onClick={() => onLog(w)}>✍️ Записати</button>}
       </div>
       {w.note && <p className="text-amber-300/90 text-sm mb-2">{w.note}</p>}
@@ -139,13 +202,16 @@ function PlanWorkout({ w, onLog, onTimer }) {
       <ol className="flex flex-col gap-1">
         {w.items.map((it, i) => (
           <li key={i} className="border-t border-gray-700/60 pt-1">
-            <button className="w-full text-left flex flex-wrap gap-x-3 items-baseline" onClick={() => setOpen(open === i ? null : i)}>
-              <span className="text-gray-500 text-xs w-4">{i + 1}</span>
-              <span className="text-white text-sm font-medium">{it.name}</span>
+            <div className="flex items-start gap-2">
+            <CheckBtn on={checks.includes(key(i))} label={it.name} onClick={() => onCheck(key(i), !checks.includes(key(i)))} />
+            <button className="flex-1 text-left flex flex-wrap gap-x-3 items-baseline" onClick={() => setOpen(open === i ? null : i)}>
+              <span className={`text-sm font-medium ${checks.includes(key(i)) ? "text-gray-400 line-through" : "text-white"}`}>{i + 1}. {it.name}</span>
               <span className="text-blue-300 text-sm">{it.dose}</span>
               {it.anim && open !== i && <span className="text-blue-300/70 text-xs">▶ як робити</span>}
               {it.rest && <span className="text-gray-500 text-xs">відпочинок {it.rest}</span>}
             </button>
+            <ToolBtn tool={it.tool} title={`${it.name} — ${it.dose}`} onTimer={onTimer} />
+            </div>
             {open === i && (
               <div className="ml-7 mt-1 text-gray-400 text-xs">
                 {it.anim && <div className="mb-1"><ExAnim src={it.anim} name={it.name} /></div>}
@@ -161,13 +227,26 @@ function PlanWorkout({ w, onLog, onTimer }) {
   );
 }
 
-function TodayTab({ library, onLog, onTimer, reloadKey }) {
+function TodayTab({ library, onLog, onTimer, onEdit, reloadKey }) {
   const [date, setDate] = useState(kyivToday());
   const [plan, setPlan] = useState(null);
   const [err, setErr] = useState("");
   const [edit, setEdit] = useState(false);
   const load = () => api.fitPlan(date).then(setPlan).catch((e) => setErr(e.message));
   useEffect(() => { setPlan(null); setErr(""); load(); }, [date, reloadKey]); // eslint-disable-line
+  // Відмітка «зроблено»: одразу на екрані, потім на сервері (звідти — на телефон)
+  async function check(key, on) {
+    const prev = plan;
+    setPlan({ ...plan, checks: on ? [...(plan.checks || []), key] : (plan.checks || []).filter((k) => k !== key) });
+    try {
+      const r = await api.fitSetCheck(date, key, on);
+      setPlan((p) => ({ ...p, checks: r.done, ...(r.day ? { day: r.day } : {}) }));
+    } catch (e) { setPlan(prev); setErr(e.message); }
+  }
+  async function delDone(w) {
+    if (!window.confirm(`Видалити запис «${TYPE_LABELS[w.type] || w.type}» за ${fmtDate(w.date)}?`)) return;
+    try { await api.fitDeleteWorkout(w._id); load(); } catch (e) { setErr(e.message); }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -191,18 +270,18 @@ function TodayTab({ library, onLog, onTimer, reloadKey }) {
               : "На цю дату програми ще немає — попроси Claude в чаті скласти наступні тижні або вибери тренування вручну."}</div>
           )}
           {plan.note && <div className="text-amber-300 text-sm">📌 {plan.note}{plan.overridden && " (скориговано)"}</div>}
-          {plan.workouts.map((w, i) => <PlanWorkout key={i} w={w} onLog={(x) => onLog(x, date)} onTimer={onTimer} />)}
+          {plan.workouts.map((w, i) => <PlanWorkout key={i} w={w} onLog={(x) => onLog(x, date)} onTimer={onTimer} checks={plan.checks || []} onCheck={check} />)}
           <div>
             {!edit ? <button className="text-gray-400 hover:text-white text-xs underline" onClick={() => setEdit(true)}>Змінити тренування дня</button> : (
               <OverrideEditor date={date} library={library} plan={plan} onDone={(p) => { setEdit(false); if (p) setPlan(p); }} />
             )}
           </div>
-          <DailyMinimum plan={plan} />
+          <DailyMinimum plan={plan} onCheck={check} onTimer={onTimer} />
           <DayMetrics date={date} day={plan.day} onSaved={(d) => setPlan({ ...plan, day: d })} />
           {plan.done.length > 0 && (
             <div className={card}>
               <h3 className="text-white text-base font-semibold mb-2">✅ Виконано</h3>
-              {plan.done.map((w) => <WorkoutLine key={w._id} w={w} />)}
+              {plan.done.map((w) => <WorkoutLine key={w._id} w={w} onEdit={onEdit} onDelete={delDone} />)}
             </div>
           )}
         </>
@@ -219,35 +298,60 @@ function ExAnim({ src, name }) {
     className="rounded-lg border border-gray-700 bg-gray-900 w-full max-w-[320px] h-auto" />;
 }
 
-function DailyMinimum({ plan }) {
-  const done = !!plan.day?.morningDone;
-  const [open, setOpen] = useState(!done);
-  const [show, setShow] = useState(null);
-  useEffect(() => { setOpen(!done); }, [done]);
+// Пункти щоденного мінімуму з відмітками: зарядка (m:<id>), кроки, заміри (measure:<n>).
+function dailyItems(plan) {
+  const d = plan.daily;
+  return [
+    ...d.morning.map((m, i) => ({ key: d.morningEx?.[i] ? `m:${d.morningEx[i]}` : `measure:${50 + i}`, text: m, ex: d.morningEx?.[i], tool: d.morningTools?.[i] })),
+    { key: "steps", text: `👣 Кроки ≥ ${d.stepsGoal.toLocaleString("uk-UA")}` },
+    ...d.measure.map((m, i) => ({ key: `measure:${i}`, text: `📋 ${m}` })),
+  ];
+}
+
+function DailyMinimum({ plan, onCheck, onTimer }) {
+  const items = dailyItems(plan);
+  const checks = plan.checks || [];
   const steps = plan.day?.steps;
+  const stepsOk = steps != null && steps >= plan.daily.stepsGoal;
+  const isDone = (it) => checks.includes(it.key) || (it.key === "steps" && stepsOk);
+  const doneN = items.filter(isDone).length;
+  const all = doneN === items.length;
+  const [open, setOpen] = useState(!all);
+  const [show, setShow] = useState(null);
+  useEffect(() => { if (all) setOpen(false); }, [all]);
+  const morningN = items.filter((it) => it.key.startsWith("m:")).length;
+  const morningDone = items.filter((it) => it.key.startsWith("m:") && isDone(it)).length;
   return (
     <div className={card}>
       <button type="button" className="w-full flex items-center gap-2 text-left" onClick={() => setOpen(!open)}>
         <h3 className="text-white text-base font-semibold">☀️ Щоденний мінімум</h3>
-        {done && <span className="text-green-400 text-xs whitespace-nowrap">✓ зарядка</span>}
-        {steps != null && <span className={`text-xs whitespace-nowrap ${steps >= plan.daily.stepsGoal ? "text-green-400" : "text-amber-300"}`}>👣 {steps.toLocaleString("uk-UA")}</span>}
+        <span className={`text-xs whitespace-nowrap ${all ? "text-green-400" : "text-gray-400"}`}>{all ? "✓ усе зроблено" : `${doneN}/${items.length} зроблено`}</span>
+        {plan.day?.morningDone && <span className="text-green-400 text-xs whitespace-nowrap">✓ зарядка</span>}
+        {steps != null && <span className={`text-xs whitespace-nowrap ${stepsOk ? "text-green-400" : "text-amber-300"}`}>👣 {steps.toLocaleString("uk-UA")}</span>}
         <span className="flex-1" />
         <span className="text-gray-400 text-xs">{open ? "▲" : "▼"}</span>
       </button>
       {open && (
-        <div className="mt-2">
-          <ol className="list-decimal ml-5 text-sm text-gray-300">{plan.daily.morning.map((m, i) => {
-            const id = plan.daily.morningEx?.[i];
-            return (
-              <li key={m}>
-                {id ? <button type="button" className="text-left hover:text-white" onClick={() => setShow(show === id ? null : id)}>
-                  {m} <span className="text-blue-300 text-xs whitespace-nowrap">{show === id ? "▲ сховати" : "▶ як робити"}</span></button> : m}
-                {show === id && <div className="my-2"><ExAnim src={`/fitness/anim/${id}.gif`} name={m} /></div>}
-              </li>
-            );
-          })}</ol>
-          <p className="text-sm text-gray-300 mt-2">👣 Кроки: ≥ {plan.daily.stepsGoal.toLocaleString("uk-UA")}{steps != null && <span className={steps >= plan.daily.stepsGoal ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}</p>
-          <p className="text-sm text-gray-300 mt-1">📋 Заміри: {plan.daily.measure.join("; ")}</p>
+        <div className="mt-2 flex flex-col gap-1">
+          <div className="text-gray-400 text-xs">Зарядка {morningDone}/{morningN} — відміть усе, і «Ранкова зарядка» в показниках дня поставиться сама.</div>
+          {items.map((it) => (
+            <div key={it.key}>
+              <div className="flex items-start gap-2">
+                <CheckBtn on={isDone(it)} label={it.text} onClick={() => onCheck(it.key, !checks.includes(it.key))} />
+                {it.ex ? (
+                  <button type="button" className={`flex-1 text-left text-sm hover:text-white ${isDone(it) ? "text-gray-500 line-through" : "text-gray-300"}`} onClick={() => setShow(show === it.ex ? null : it.ex)}>
+                    {it.text} <span className="text-blue-300 text-xs whitespace-nowrap no-underline">{show === it.ex ? "▲ сховати" : "▶ як робити"}</span>
+                  </button>
+                ) : (
+                  <span className={`flex-1 text-sm ${isDone(it) ? "text-gray-500 line-through" : "text-gray-300"}`}>
+                    {it.text}{it.key === "steps" && steps != null && <span className={stepsOk ? " text-green-400" : " text-amber-300"}> · є {steps.toLocaleString("uk-UA")}</span>}
+                  </span>
+                )}
+                <ToolBtn tool={it.tool} title={it.text} onTimer={onTimer} />
+              </div>
+              {it.ex && show === it.ex && <div className="my-2 ml-8"><ExAnim src={`/fitness/anim/${it.ex}.gif`} name={it.text} /></div>}
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -292,7 +396,7 @@ function WorkoutLine({ w, onEdit, onDelete }) {
         {(w.hrAvg || w.hrMax) && <span className="text-gray-400">♥ {w.hrAvg ?? "—"}/{w.hrMax ?? "—"}</span>}
         {w.knee != null && <span className="text-gray-400">коліно {w.knee}</span>}
         {w.back != null && <span className="text-gray-400">поперек {w.back}</span>}
-        {w.feeling != null && <span className="text-gray-400">відчуття {w.feeling}/5</span>}
+        {w.feeling != null && <span className="text-gray-400">як пройшло {w.feeling}/5</span>}
         <div className="flex-1" />
         {onEdit && <button className="text-blue-400 text-xs" onClick={() => onEdit(w)}>редагувати</button>}
         {onDelete && <button className="text-red-400 text-xs" onClick={() => onDelete(w)}>видалити</button>}
@@ -330,8 +434,20 @@ function WorkoutForm({ initial, library, onClose, onSaved }) {
   const setT = (k) => (e) => setF({ ...f, test: { ...f.test, [k]: e.target.value } });
   const isTest = f.type === "testUpper" || f.type === "testCardio";
 
+  const busy = useRef(false);
   async function save() {
-    setSaving(true); setErr("");
+    if (busy.current) return; // подвійний клік не створює двох записів
+    busy.current = true; setSaving(true); setErr("");
+    try {
+      // Попередження про дубль: такий самий тип тренування за цю дату вже є в журналі
+      if (!initial._id && f.type !== "other") {
+        const same = (await api.fitWorkouts(f.date, f.date)).filter((x) => x.type === f.type);
+        if (same.length && !window.confirm(`Уже є запис «${TYPE_LABELS[f.type] || f.type}» за ${fmtDate(f.date)}${same.length > 1 ? ` (${same.length})` : ""}. Додати ще один?`)) return;
+      }
+      await doSave();
+    } catch (e) { setErr(e.message); } finally { busy.current = false; setSaving(false); }
+  }
+  async function doSave() {
     const body = {
       date: f.date, type: f.type, place: f.place, comment: f.comment,
       exercises: f.exercises.filter((e) => e.name.trim()).map((e) => ({ name: e.name.trim(), sets: parseList(e.sets), holdSec: parseList(e.holdSec), weightKg: numOrNull(e.weightKg), note: e.note })),
@@ -341,10 +457,8 @@ function WorkoutForm({ initial, library, onClose, onSaved }) {
       body.test = {};
       for (const [k, v] of Object.entries(f.test)) if (v !== "" && v != null) body.test[k] = k === "burpeesSec" && String(v).includes(":") ? String(v).split(":").reduce((a, b) => a * 60 + Number(b), 0) : numOrNull(v);
     }
-    try {
-      const saved = initial._id ? await api.fitUpdateWorkout(initial._id, body) : await api.fitCreateWorkout(body);
-      onSaved(saved);
-    } catch (e) { setErr(e.message); } finally { setSaving(false); }
+    const saved = initial._id ? await api.fitUpdateWorkout(initial._id, body) : await api.fitCreateWorkout(body);
+    onSaved(saved);
   }
 
   return (
@@ -389,13 +503,15 @@ function WorkoutForm({ initial, library, onClose, onSaved }) {
           <button className={btnGhost + " mt-1"} onClick={() => setF({ ...f, exercises: [...f.exercises, { name: "", sets: "", holdSec: "", weightKg: "", note: "" }] })}>+ вправа</button>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-3">
+        <div className="grid grid-cols-2 gap-2 mt-3 max-w-sm">
           <Field label="Пульс сер."><input type="number" value={f.hrAvg} onChange={set("hrAvg")} className={inputCls} /></Field>
           <Field label="Пульс макс"><input type="number" value={f.hrMax} onChange={set("hrMax")} className={inputCls} /></Field>
-          <Field label="Коліно 0–10"><input type="number" min="0" max="10" value={f.knee} onChange={set("knee")} className={inputCls} /></Field>
-          <Field label="Поперек 0–10"><input type="number" min="0" max="10" value={f.back} onChange={set("back")} className={inputCls} /></Field>
-          <Field label="Крепатура зранку"><input type="number" min="0" max="10" value={f.doms} onChange={set("doms")} className={inputCls} /></Field>
-          <Field label="Відчуття 1–5"><input type="number" min="1" max="5" value={f.feeling} onChange={set("feeling")} className={inputCls} /></Field>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3 mt-3">
+          <Scale label="Як пройшло тренування" scale="feeling" value={f.feeling} onChange={(v) => setF({ ...f, feeling: v })} />
+          <Scale label="🦵 Біль у коліні під час / після" scale="pain" value={f.knee} onChange={(v) => setF({ ...f, knee: v })} />
+          <Scale label="🧍 Біль у попереку" scale="pain" value={f.back} onChange={(v) => setF({ ...f, back: v })} />
+          <Scale label="Крепатура зранку (після попереднього тренування)" scale="doms" value={f.doms} onChange={(v) => setF({ ...f, doms: v })} />
         </div>
         <Field label="Коментар (що було важко / легко)" className="mt-2"><textarea value={f.comment} onChange={set("comment")} rows={2} className={inputCls} /></Field>
         <Err text={err} />
@@ -413,7 +529,7 @@ function JournalTab({ onEdit, reloadKey, onChanged }) {
   const [err, setErr] = useState("");
   useEffect(() => { api.fitWorkouts().then(setList).catch((e) => setErr(e.message)); }, [reloadKey]);
   async function del(w) {
-    if (!window.confirm(`Видалити тренування ${fmtDate(w.date)}?`)) return;
+    if (!window.confirm(`Видалити запис «${TYPE_LABELS[w.type] || w.type}» за ${fmtDate(w.date)}?`)) return;
     try { await api.fitDeleteWorkout(w._id); onChanged(); } catch (e) { setErr(e.message); }
   }
   return (
@@ -547,7 +663,7 @@ function GoalsEditor({ s, onSaved }) {
 }
 
 // ── Вправи ───────────────────────────────────────────────────────────────────
-function LibraryTab({ library }) {
+function LibraryTab({ library, onTimer }) {
   const [tags, setTags] = useState([]);
   const [q, setQ] = useState("");
   const list = library.exercises.filter((e) => tags.every((t) => e.tags.includes(t)) && (!q || e.name.toLowerCase().includes(q.toLowerCase())));
@@ -564,7 +680,7 @@ function LibraryTab({ library }) {
         {list.map((e) => (
           <div key={e.id} className={card}>
             {e.anim && <div className="mb-2"><ExAnim src={e.anim} name={e.name} /></div>}
-            <div className="text-white font-medium">{e.name}</div>
+            <div className="flex items-center gap-2"><div className="text-white font-medium flex-1">{e.name}</div><ToolBtn tool={e.tool} title={e.name} onTimer={onTimer} /></div>
             <div className="text-gray-400 text-sm mt-1">{e.how}</div>
             <div className="flex flex-wrap gap-1 mt-2 text-xs">
               {e.tags.map((t) => <span key={t} className="bg-gray-700 px-1.5 rounded text-gray-300">{TAGS[t]}</span>)}
@@ -605,9 +721,18 @@ function buildPhases(mode, o) {
       if (l < o.ladders) ph.push({ label: "Відпочинок між драбинами", sec: o.between });
     }
   } else if (mode === "hold") {
-    for (let s = 1; s <= o.sets; s++) { ph.push({ label: `Утримання ${s}/${o.sets}`, sec: o.hold, work: true }); if (s < o.sets) ph.push({ label: "Відпочинок", sec: o.rest }); }
+    // sides = 1 — утримання на кожен бік / ногу: бік 1 → 5 с на зміну → бік 2
+    for (let s = 1; s <= o.sets; s++) {
+      if (o.sides) {
+        ph.push({ label: `Утримання ${s}/${o.sets} · бік 1`, sec: o.hold, work: true });
+        ph.push({ label: "Зміна боку", sec: 5 });
+        ph.push({ label: `Утримання ${s}/${o.sets} · бік 2`, sec: o.hold, work: true });
+      } else ph.push({ label: `Утримання ${s}/${o.sets}`, sec: o.hold, work: true });
+      if (s < o.sets) ph.push({ label: "Відпочинок", sec: o.rest });
+    }
   } else if (mode === "sets") {
-    for (let s = 1; s <= o.sets; s++) { ph.push({ label: `Підхід ${s}/${o.sets}`, sec: null, work: true }); if (s < o.sets) ph.push({ label: "Відпочинок", sec: o.rest }); }
+    const goal = o.reps ? ` · ${o.reps} повт.${o.sides ? " на кожен бік" : ""}` : "";
+    for (let s = 1; s <= o.sets; s++) { ph.push({ label: `Підхід ${s}/${o.sets}${goal}`, sec: null, work: true }); if (s < o.sets) ph.push({ label: "Відпочинок", sec: o.rest }); }
   } else if (mode === "box") {
     for (let r = 1; r <= o.rounds; r++) { ph.push({ label: `Бокс з тінню ${r}/${o.rounds}`, sec: o.work, work: true }); if (r < o.rounds) ph.push({ label: "Відпочинок", sec: o.rest }); }
   }
@@ -617,14 +742,48 @@ function buildPhases(mode, o) {
 const TIMER_MODES = {
   intervals: { label: "Кола (40/20)", fields: { work: 40, rest: 20, perRound: 5, rounds: 3, roundRest: 90 } },
   ladder: { label: "Драбина 1→N", fields: { from: 1, top: 3, down: 0, ladders: 3, rest: 40, between: 120 } },
-  sets: { label: "Підходи + відпочинок", fields: { sets: 5, rest: 150 } },
-  hold: { label: "Ізометрія", fields: { hold: 45, sets: 3, rest: 60 } },
+  sets: { label: "Підходи + відпочинок", fields: { sets: 5, rest: 150, reps: 0, sides: 0 } },
+  hold: { label: "Ізометрія", fields: { hold: 45, sets: 3, rest: 60, sides: 0 } },
+  stopwatch: { label: "Секундомір", fields: {} },
   box: { label: "Раунди боксу", fields: { work: 120, rest: 60, rounds: 3 } },
   tabata: { label: "Табата 20/10 × 8", fields: {} },
   emom: { label: "EMOM", fields: { minutes: 10, reps: 5 } },
 };
 const FIELD_LABELS = { work: "Робота, с", rest: "Відпочинок, с", perRound: "Вправ у раунді", rounds: "Раундів", roundRest: "Між раундами, с",
-  from: "Від", top: "До (N)", down: "Назад до 1 (0/1)", ladders: "Драбин", between: "Між драбинами, с", sets: "Підходів", hold: "Утримання, с", minutes: "Хвилин", reps: "Повторів щохвилини" };
+  from: "Від", top: "До (N)", down: "Назад до 1 (0/1)", ladders: "Драбин", between: "Між драбинами, с", sets: "Підходів", hold: "Утримання, с", minutes: "Хвилин", reps: "Повторів (ціль, 0 — без)", sides: "На кожен бік (0/1)" };
+
+// Секундомір із колами — ходьба, кардіо, утримання «на максимум», бурпі на час
+function Stopwatch() {
+  const [run, setRun] = useState(false);
+  const [acc, setAcc] = useState(0);      // мс до останньої паузи
+  const [since, setSince] = useState(0);  // Date.now() старту поточного відрізку
+  const [now, setNow] = useState(Date.now());
+  const [laps, setLaps] = useState([]);
+  const wake = useRef(null);
+  useEffect(() => { if (!run) return; const t = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(t); }, [run]);
+  useEffect(() => () => { try { wake.current?.release(); } catch { /* */ } }, []);
+  const ms = acc + (run ? now - since : 0);
+  const fmt = (x) => { const t = Math.floor(x / 100); const sec = Math.floor(t / 10); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}.${t % 10}`; };
+  async function toggle() {
+    if (run) { setAcc(ms); setRun(false); try { wake.current?.release(); } catch { /* */ } wake.current = null; }
+    else { setSince(Date.now()); setNow(Date.now()); setRun(true); beep(1000, 150); try { wake.current = await navigator.wakeLock?.request("screen"); } catch { /* */ } }
+  }
+  return (
+    <div className="text-center">
+      <div className="text-white font-mono font-bold text-7xl my-4">{fmt(ms)}</div>
+      <div className="flex justify-center gap-2">
+        <button className={btn + " text-lg px-6 py-2"} onClick={toggle}>{run ? "⏸ Пауза" : ms ? "▶ Далі" : "▶ Старт"}</button>
+        <button className={btnGhost} disabled={!ms} onClick={() => setLaps([ms, ...laps])}>🏁 Коло</button>
+        <button className={btnGhost} disabled={run || !ms} onClick={() => { setAcc(0); setLaps([]); }}>↺ Скинути</button>
+      </div>
+      {laps.length > 0 && (
+        <ol className="text-sm text-gray-300 mt-3 inline-block text-left">
+          {[...laps].reverse().map((l, i, arr) => <li key={i}>Коло {i + 1}: <b className="font-mono">{fmt(l - (arr[i - 1] || 0))}</b> <span className="text-gray-500 font-mono">({fmt(l)})</span></li>)}
+        </ol>
+      )}
+    </div>
+  );
+}
 
 function beep(freq = 880, ms = 150) {
   try {
@@ -637,15 +796,15 @@ function beep(freq = 880, ms = 150) {
 }
 
 function TimerTab({ preset }) {
-  const [mode, setMode] = useState(preset ? "intervals" : "intervals");
-  const [opts, setOpts] = useState(() => ({ ...TIMER_MODES.intervals.fields, ...(preset || {}) }));
+  const [mode, setMode] = useState(preset?.mode || "intervals");
+  const [opts, setOpts] = useState(() => ({ ...TIMER_MODES[preset?.mode || "intervals"].fields, ...(preset?.opts || {}) }));
   const [phases, setPhases] = useState(null);
   const [idx, setIdx] = useState(0);
   const [left, setLeft] = useState(0);
   const [paused, setPaused] = useState(false);
   const wake = useRef(null);
 
-  useEffect(() => { if (preset) { setMode("intervals"); setOpts({ ...TIMER_MODES.intervals.fields, ...preset }); } }, [preset]);
+  useEffect(() => { if (preset) { setMode(preset.mode); setOpts({ ...TIMER_MODES[preset.mode].fields, ...preset.opts }); } }, [preset]);
   const cur = phases?.[idx];
 
   useEffect(() => {
@@ -676,6 +835,7 @@ function TimerTab({ preset }) {
   if (phases && cur) {
     return (
       <div className={`rounded-xl p-6 text-center border ${cur.work ? "bg-green-900/40 border-green-700" : "bg-blue-900/30 border-blue-700"}`}>
+        {preset?.title && <div className="text-gray-400 text-sm">{preset.title}</div>}
         <div className="text-gray-300 text-lg">{cur.label}</div>
         {cur.sec != null
           ? <div className="text-white font-mono font-bold text-8xl my-6">{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</div>
@@ -692,12 +852,14 @@ function TimerTab({ preset }) {
   }
   return (
     <div className={card}>
+      {preset?.title && <div className="text-white font-semibold mb-2">⏱ {preset.title}</div>}
       <div className="flex flex-wrap gap-2 mb-3">
         {Object.entries(TIMER_MODES).map(([k, m]) => (
           <button key={k} onClick={() => { setMode(k); setOpts({ ...m.fields }); }}
             className={`px-2 py-1 rounded text-sm ${mode === k ? "bg-blue-600 text-white" : "bg-gray-700 text-gray-300"}`}>{m.label}</button>
         ))}
       </div>
+      {mode === "stopwatch" ? <Stopwatch /> : (<>
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
         {Object.keys(TIMER_MODES[mode].fields).map((k) => (
           <Field key={k} label={FIELD_LABELS[k]}><input type="number" value={opts[k] ?? ""} onChange={(e) => setOpts({ ...opts, [k]: Number(e.target.value) })} className={inputCls} /></Field>
@@ -708,6 +870,7 @@ function TimerTab({ preset }) {
         <span className="text-gray-400 text-sm">{total ? `≈ ${Math.round(total / 60)} хв таймерних фаз` : ""}{mode === "ladder" || mode === "sets" ? " + підходи (кнопка «Готово»)" : ""}</span>
       </div>
       <p className="text-gray-500 text-xs mt-2">Сигнал на початку кожної фази й за 3 с до кінця. Екран не гасне, поки йде таймер (якщо браузер підтримує).</p>
+      </>)}
     </div>
   );
 }
@@ -754,6 +917,9 @@ export default function FitnessPage() {
   useEffect(() => { api.fitLibrary().then(setLibrary).catch((e) => setErr(e.message)); }, []);
   useEffect(() => { localStorage.setItem("fitTab", tab); }, [tab]);
 
+  // preset: { mode, opts, title } — з картки плану, щоденного мінімуму чи бібліотеки
+  function openTimer(p) { if (!p) return; setTimerPreset({ ...p }); setTab("timer"); }
+
   function logFromPlan(w, date) {
     setForm({
       date, type: w.key, place: /кімнат/.test(w.place) && !/подвір/.test(w.place) ? "кімната" : /подвір/.test(w.place) ? "подвір'я" : "",
@@ -779,10 +945,10 @@ export default function FitnessPage() {
         <Err text={err} />
         {library && (
           <>
-            {tab === "today" && <TodayTab library={library} reloadKey={reloadKey} onLog={logFromPlan} onTimer={(t) => { setTimerPreset({ ...t }); setTab("timer"); }} />}
+            {tab === "today" && <TodayTab library={library} reloadKey={reloadKey} onLog={logFromPlan} onEdit={setForm} onTimer={openTimer} />}
             {tab === "journal" && <JournalTab reloadKey={reloadKey} onEdit={setForm} onChanged={() => setReloadKey(reloadKey + 1)} />}
             {tab === "progress" && <ProgressTab reloadKey={reloadKey} />}
-            {tab === "library" && <LibraryTab library={library} />}
+            {tab === "library" && <LibraryTab library={library} onTimer={openTimer} />}
             {tab === "timer" && <TimerTab preset={timerPreset} />}
             {tab === "info" && <InfoTab library={library} />}
           </>

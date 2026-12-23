@@ -80,6 +80,60 @@ EXERCISES.push({ id: "joint_circles", name: "Кругові рухи сугло�
 for (const e of EXERCISES) e.anim = `/fitness/anim/${e.id}.gif`;
 const exById = Object.fromEntries(EXERCISES.map((e) => [e.id, e]));
 
+// ── Інструмент заміру для вправи («⏱» у клієнтах) ────────────────────────────
+// kind: hold — зворотний відлік утримання (sec × sets, sides — окремо на кожен бік / ногу);
+//       stopwatch — секундомір із колами (ходьба, кардіо, «на максимум» для утримань, бурпі на час);
+//       sets — підходи: лічильник повторів + відпочинок між підходами (reps — ціль, якщо відома);
+//       ladder — драбина підтягувань (ladders — кількість драбин).
+// rest — секунди відпочинку між підходами (з програми або типово).
+const HOLD_EX = new Set(["plank", "side_plank", "hang", "wall_sit", "hip_flexor", "mcgill_curl"]);
+const TIME_EX = new Set(["walk_z2", "jump_rope", "march", "shadow_box", "burpee_step", "climber_slow", "side_step"]);
+const SIDED_EX = new Set(["side_plank", "hip_flexor"]);
+
+// «2–3 хв» → 120, «1,5 хв» → 90, «90 с» → 90, «30–45 с / 2 хв» → 30. Немає числа → null.
+function restSec(text) {
+  const m = /(\d+(?:[.,]\d+)?)\s*(?:[–-]\s*\d+(?:[.,]\d+)?)?\s*(хв|с)/.exec(String(text || ""));
+  if (!m) return null;
+  const v = Number(m[1].replace(",", "."));
+  return Math.round(m[2] === "хв" ? v * 60 : v);
+}
+
+function toolFor(exId, dose = "", rest = "", tests = {}) {
+  const d = String(dose || "");
+  const sides = SIDED_EX.has(exId) || /на бік|на ногу|кожною рукою|кожною ногою/.test(d);
+  const r = restSec(rest);
+  if (exId === "pullup_ladder") {
+    const m = /(\d+)\s*драбин/.exec(d);
+    return { kind: "ladder", ladders: m ? Number(m[1]) : 3, rest: r ?? 40, between: 120 };
+  }
+  if (TIME_EX.has(exId) && !/^\s*\d+\s*с/.test(d)) return { kind: "stopwatch" };
+  if (/максимум/.test(d) && HOLD_EX.has(exId)) return { kind: "stopwatch" };
+  if (/максимум/.test(d)) return { kind: "sets", sets: 1, reps: null, rest: r ?? 60, sides: false };
+  // утримання: «3 × 45 с», «2 × 20–30 с на бік», «5 × 10 с», «по 30 с на ногу», «40 с у темпі»
+  let m = /(\d+)\s*[×x]\s*(\d+)(?:\s*[–-]\s*\d+)?\s*с(?![а-яіїє])/.exec(d);
+  if (m) return { kind: "hold", sets: Number(m[1]), sec: Number(m[2]), rest: r ?? 30, sides };
+  if (exId === "plank" && /рекорд/.test(d)) {
+    const sets = Number((/(\d+)\s*[×x]/.exec(d) || [])[1]) || 3;
+    return { kind: "hold", sets, sec: tests.plankSec ? Math.max(10, tests.plankSec - 10) : 30, rest: r ?? 60, sides: false };
+  }
+  if (!/[×x]/.test(d)) {
+    m = /(?:^|\s|по\s)(\d+)\s*с(?![а-яіїє])/.exec(d);
+    if (m) return { kind: "hold", sets: 1, sec: Number(m[1]), rest: r ?? 30, sides };
+  }
+  if (HOLD_EX.has(exId)) return { kind: "hold", sets: 3, sec: 30, rest: r ?? 60, sides };
+  // підходи: «5 підходів × 4», «3 × 8 на ногу», «54 разів підходами по 7», «8 повільних повторів», «по 10»
+  m = /(\d+)\s*разів підходами по\s*(\d+)/.exec(d);
+  if (m) return { kind: "sets", sets: Math.ceil(Number(m[1]) / Number(m[2])), reps: Number(m[2]), rest: r ?? 60, sides: false };
+  m = /(\d+)\s*(?:підходів\s*)?[×x]\s*(\d+)/.exec(d);
+  if (m) return { kind: "sets", sets: Number(m[1]), reps: Number(m[2]), rest: r ?? 60, sides };
+  m = /(\d+)\s*(?:повільних\s*)?(?:повторів|разів)|по\s*(\d+)/.exec(d);
+  if (m) return { kind: "sets", sets: 1, reps: Number(m[1] || m[2]), rest: r ?? 30, sides };
+  if (TIME_EX.has(exId)) return { kind: "stopwatch" };
+  return { kind: "sets", sets: 3, reps: null, rest: r ?? 60, sides };
+}
+// Типовий інструмент для бібліотеки (без дозування з плану)
+for (const e of EXERCISES) e.tool = TIME_EX.has(e.id) ? { kind: "stopwatch" } : toolFor(e.id, "");
+
 // ── Тренування ───────────────────────────────────────────────────────────────
 // w1 / w2 — дозування на тиждень 1 і 2. reps: "pull" / "push" / "pushVol" — рахується з тестів (табл. 6.3).
 const WARMUP = "Розминка 8 хв: марш на місці 2 хв → кругові рухи суглобами → 10 присідань до стільця → 10 відтискань від стіни → «птах-собака» 5/бік → (верх) вис 2 × 20 с.";
@@ -320,7 +374,8 @@ function renderWorkout(key, week, tests, rounds) {
     items: w.items.map((it) => {
       const ex = exById[it.ex];
       const dose = week >= 2 && it.w2 ? it.w2 : it.w1;
-      return { ex: it.ex, name: ex?.name || it.ex, how: ex?.how || "", tags: ex?.tags || [], anim: ex?.anim || null, dose: fill(dose, tests), rest: it.rest || "" };
+      const filled = fill(dose, tests);
+      return { ex: it.ex, name: ex?.name || it.ex, how: ex?.how || "", tags: ex?.tags || [], anim: ex?.anim || null, dose: filled, rest: it.rest || "", tool: toolFor(it.ex, filled, it.rest, tests) };
     }),
   };
 }
@@ -341,12 +396,12 @@ function planFor(date, tests = {}, override = null) {
     overridden: !!override,
     note,
     workouts: keys.map((k) => renderWorkout(k, week, tests, base?.rounds)).filter(Boolean),
-    daily: { morning: DAILY.morning, morningEx: DAILY.morningEx, stepsGoal: DAILY.stepsGoal(week), measure: DAILY.measure(dayOfWeek(date)) },
+    daily: { morning: DAILY.morning, morningEx: DAILY.morningEx, morningTools: DAILY.morning.map((t, i) => toolFor(DAILY.morningEx[i], t.split(" — ").slice(1).join(" — ") || t, "30 с")), stepsGoal: DAILY.stepsGoal(week), measure: DAILY.measure(dayOfWeek(date)) },
   };
 }
 
 module.exports = {
   EXERCISES, WORKOUTS, SCHEDULE, PHASE, ZONES, SAFETY, INFO,
-  DEFAULT_GOALS, DEFAULT_BASELINE, planFor, pullReps, pushReps, ladders,
+  DEFAULT_GOALS, DEFAULT_BASELINE, planFor, pullReps, pushReps, ladders, toolFor, restSec, DAILY,
   WORKOUT_KEYS: Object.keys(WORKOUTS),
 };
