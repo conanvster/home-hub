@@ -32,9 +32,11 @@ async function mergeRemote(Model, item) {
   if (inc.read && !ex.read) set.read = true;
   if (inc.deletedAt && !ex.deletedAt) { set.deletedAt = new Date(inc.deletedAt); set.text = ""; }
   if (!Object.keys(set).length) return "same";
-  const a = new Date(ex.updatedAt || 0), b = new Date(inc.updatedAt || 0);
-  set.updatedAt = a > b ? a : b;
-  await Model.updateOne({ _id: ex._id }, { $set: set }, { timestamps: false });
+  // updatedAt лише через $max: між читанням і записом запис міг змінитись (видалення на цьому ж
+  // сервері) — простий $set відкотив би позначку часу назад, і зміна вже не потрапила б у курсор
+  const upd = { $set: set };
+  if (inc.updatedAt) upd.$max = { updatedAt: new Date(inc.updatedAt) };
+  await Model.updateOne({ _id: ex._id }, upd, { timestamps: false });
   if (set.deletedAt && ex.attachment?.fileId) files.removeFile(ex.attachment.fileId);
   return "updated";
 }
