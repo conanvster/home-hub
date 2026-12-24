@@ -227,6 +227,64 @@ function PlanWorkout({ w, onLog, onTimer, checks, onCheck }) {
   );
 }
 
+// «🧑‍🏫 Порада тренера»: за замовчуванням згорнута (видно перший рядок). «✨ Оновити» — Claude
+// складає нову пораду з твоєї динаміки (показники, тести, виконання плану, «додатково») за 3 тижні;
+// нічого не зберігається, доки не натиснеш «Зберегти».
+const fmtDM = (iso) => { const t = iso ? new Date(iso) : null; return t && !Number.isNaN(t.getTime()) ? `${String(t.getDate()).padStart(2, "0")}.${String(t.getMonth() + 1).padStart(2, "0")}` : ""; };
+const COACH_BY = { ai: "Claude (кнопка)", claude: "Claude у чаті", user: "вручну" };
+function CoachNote({ date, plan, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const [wish, setWish] = useState("");
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const note = plan.coachNote || "";
+  const first = note.split("\n")[0];
+  const meta = [plan.coachNoteAt && `оновлено ${fmtDM(plan.coachNoteAt)}`, COACH_BY[plan.coachNoteBy]].filter(Boolean).join(" · ");
+  async function make() {
+    setBusy(true); setErr(""); setDraft("");
+    try { setDraft((await api.fitCoachDraft(date, wish)).text); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+  async function save() {
+    setBusy(true); setErr("");
+    try { onSaved(await api.fitSaveProfile({ coachNote: draft, coachNoteBy: "ai" })); setEdit(false); setDraft(""); setWish(""); setOpen(true); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="bg-blue-900/40 border border-blue-700 rounded-xl p-3 text-blue-100 text-sm">
+      <div className="flex items-start gap-2">
+        <button type="button" className="flex-1 text-left min-w-0" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span className="font-semibold">🧑‍🏫 Порада тренера</span>
+          {meta && <span className="text-blue-300/70 text-xs"> · {meta}</span>}
+          {!open && <span className="block truncate text-blue-100/80">{note ? first : "Поради ще немає — натисни «Оновити»."}</span>}
+        </button>
+        <button type="button" className="text-xs bg-blue-700 hover:bg-blue-600 rounded px-2 py-1 whitespace-nowrap" onClick={() => { setEdit(!edit); setOpen(true); }}>✨ Оновити</button>
+        <button type="button" className="text-blue-300 text-xs px-1" onClick={() => setOpen(!open)} aria-label={open ? "Згорнути пораду" : "Розгорнути пораду"}>{open ? "▲" : "▼"}</button>
+      </div>
+      {open && note && <div className="whitespace-pre-wrap mt-2">{note}</div>}
+      {edit && (
+        <div className="mt-3 border-t border-blue-700/60 pt-2 flex flex-col gap-2">
+          <p className="text-blue-200/80 text-xs">Claude подивиться твої показники, тести, виконання плану й «додатково зробив» за 3 тижні та план на тиждень і складе нову пораду. Збережеться лише після «Зберегти».</p>
+          <textarea className={inputCls + " min-h-[3rem]"} value={wish} onChange={(e) => setWish(e.target.value)} maxLength={500}
+            placeholder="Що врахувати (необов'язково): напр. «болить коліно 2/10», «хочу більше на прес», «завтра в гостях»" />
+          <div className="flex gap-2 items-center">
+            <button className={btn} disabled={busy} onClick={make}>{busy && !draft ? "Складаю… (до хвилини)" : draft ? "Скласти ще раз" : "Скласти пораду"}</button>
+            <button className={btnGhost} onClick={() => { setEdit(false); setDraft(""); setErr(""); }}>Скасувати</button>
+          </div>
+          <Err text={err} />
+          {draft && (
+            <>
+              <textarea className={inputCls + " min-h-[12rem]"} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Чернетка поради" />
+              <div><button className={btn} disabled={busy || !draft.trim()} onClick={save}>Зберегти пораду</button> <span className="text-blue-200/70 text-xs">замінить попередню; можна підправити текст</span></div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TodayTab({ library, onLog, onTimer, onEdit, reloadKey }) {
   const [date, setDate] = useState(kyivToday());
   const [plan, setPlan] = useState(null);
@@ -262,7 +320,7 @@ function TodayTab({ library, onLog, onTimer, onEdit, reloadKey }) {
       <Err text={err} />
       {plan && (
         <>
-          {plan.coachNote && <div className="bg-blue-900/40 border border-blue-700 rounded-xl p-3 text-blue-100 text-sm whitespace-pre-wrap">🧑‍🏫 {plan.coachNote}</div>}
+          <CoachNote date={date} plan={plan} onSaved={(p) => setPlan((x) => ({ ...x, coachNote: p.coachNote, coachNoteAt: p.coachNoteAt, coachNoteBy: p.coachNoteBy }))} />
           {warnings(plan.day).map((w) => <div key={w} className="bg-red-900/50 border border-red-700 rounded-xl p-3 text-red-100 text-sm">⛔ {w}</div>)}
           {!plan.inPhase && !plan.overridden && (
             <div className="text-gray-400 text-sm">{date < plan.startsOn

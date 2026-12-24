@@ -19,6 +19,8 @@ const profileSchema = new Schema({
   baseline:  { weight: num, waist: num, chest: num, thigh: num, biceps: num, restingHr: num, pullups: num, pushups: num },
   overrides: [overrideSchema],
   coachNote: { type: String, default: "" },     // коротка порада / корекція на тиждень
+  coachNoteAt: { type: Date, default: null },   // коли оновлено
+  coachNoteBy: { type: String, default: "" },   // user | claude (агент у чаті) | ai (кнопка «Оновити»)
 }, { timestamps: true });
 
 const daySchema = new Schema({

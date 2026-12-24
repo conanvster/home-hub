@@ -256,6 +256,7 @@ async function executeTool(name, input, userId) {
     if (name === "fitness_set_coach_note") {
       const p = await FS.getProfile(userId);
       p.coachNote = String(input.text || "").slice(0, 4000);
+      p.coachNoteAt = new Date(); p.coachNoteBy = "claude";
       await p.save();
       return "Пораду збережено на вкладці «Форма».";
     }

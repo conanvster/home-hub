@@ -178,6 +178,7 @@ export const api = {
   fitSaveDay: (date, data) => request(`/fitness/days/${date}`, { method: "PUT", body: JSON.stringify(data) }),
   fitWorkouts: (from, to) => request(`/fitness/workouts${from ? `?${new URLSearchParams({ from, to: to || from })}` : ""}`),
   fitSetCheck: (date, key, done) => request(`/fitness/checks/${date}`, { method: "PUT", body: JSON.stringify({ key, done }) }),
+  fitCoachDraft: (date, wish) => request("/fitness/coach/draft", { method: "POST", body: JSON.stringify({ date, wish }) }),
   fitAddExtra: (data) => request("/fitness/extras", { method: "POST", body: JSON.stringify(data) }),
   fitDeleteExtra: (id) => request(`/fitness/extras/${id}`, { method: "DELETE" }),
   fitCreateWorkout: (data) => request("/fitness/workouts", { method: "POST", body: JSON.stringify(data) }),

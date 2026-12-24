@@ -5,6 +5,7 @@ const mongoose = require("mongoose");
 const { FitnessDay, FitnessWorkout, FitnessCheck, FitnessExtra } = require("../models/Fitness");
 const P = require("../fitness/program");
 const S = require("../fitness/service");
+const C = require("../fitness/coach");
 
 // Доступ: або JWT користувача (веб/мобільний застосунок), або довірений локальний сервер
 // (192.168.1.34), що проксіює /api/fitness від імені свого автентифікованого користувача:
@@ -94,10 +95,29 @@ router.put("/profile", wrap(async (req, res) => {
       if (v === undefined) errors.push(`${group}.${k}`); else p[group][k] = v;
     }
   }
-  if ("coachNote" in b) { if (typeof b.coachNote !== "string") errors.push("coachNote"); else p.coachNote = b.coachNote.slice(0, 4000); }
+  if ("coachNote" in b) {
+    if (typeof b.coachNote !== "string") errors.push("coachNote");
+    else { p.coachNote = b.coachNote.slice(0, 4000); p.coachNoteAt = new Date(); p.coachNoteBy = b.coachNoteBy === "ai" ? "ai" : "user"; }
+  }
   if (errors.length) return res.status(400).json({ error: "Невалідні поля", fields: errors });
   await p.save();
   res.json(p);
+}));
+
+// Чернетка нової поради тренера від Claude з динаміки користувача (нічого не зберігає).
+// Лише для тих, кому відкрито AI-агента (як чат 🤖 AI). wish — побажання, до 500 символів.
+router.post("/coach/draft", wrap(async (req, res) => {
+  const u = await User.findById(req.user.id).select("aiAgentAccess").lean();
+  if (!u?.aiAgentAccess) return res.status(403).json({ error: "AI не доступний для вашого акаунта" });
+  const { date, wish } = req.body || {};
+  if (!S.isDate(date)) return res.status(400).json({ error: "date: YYYY-MM-DD" });
+  if (wish !== undefined && typeof wish !== "string") return res.status(400).json({ error: "wish" });
+  try {
+    res.json(await C.draftCoachNote(req.user.id, date, (wish || "").trim().slice(0, 500)));
+  } catch (e) {
+    console.error("[fitness coach]", e.status || "", e.message);
+    res.status(e.status && e.status < 600 ? e.status : 502).json({ error: e.status ? e.message : "Не вдалося скласти пораду: " + e.message });
+  }
 }));
 
 // Корекція плану на дату (ручна або від Claude). workouts: [] → прибрати корекцію.

@@ -105,7 +105,7 @@ async function planFor(userId, date) {
   ]);
   plan.daily = { ...plan.daily, ...(await stepsGoalFor(userId, date, plan.daily.stepsGoal)) };
   return {
-    ...plan, tests, coachNote: profile.coachNote, day: day || null, done, checks: checks?.done || [],
+    ...plan, tests, coachNote: profile.coachNote, coachNoteAt: profile.coachNoteAt || null, coachNoteBy: profile.coachNoteBy || "", day: day || null, done, checks: checks?.done || [],
     extras: { options: P.extrasOptions(tests), items: extras.map(extraOut), totals: extraTotals(extras) },
   };
 }

@@ -9,6 +9,7 @@ const mongoose = require("mongoose");
 const User = require("../models/User");
 
 const TIMEOUT_MS = 15000;
+const COACH_TIMEOUT_MS = 170000; // чернетка поради від Claude — до ~2 хв
 
 // Локальні користувачі — дзеркало хмарних, і синхронізація щогодини створює їх заново
 // (нові локальні _id). Тому шукаємо: за хмарним id (токен, перевірений через хмару),
@@ -37,7 +38,7 @@ router.all("*", async (req, res) => {
 
   const hasBody = !["GET", "HEAD", "DELETE"].includes(req.method);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), req.path.startsWith("/coach/") ? COACH_TIMEOUT_MS : TIMEOUT_MS);
   try {
     const r = await fetch(`${cloudUrl}/api/fitness${req.url}`, {
       method: req.method,

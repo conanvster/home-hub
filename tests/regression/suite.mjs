@@ -497,13 +497,13 @@ async function full() {
     check("telegram/queue GET без токена 401", (await cloud("GET", "/api/telegram/queue")).status === 401);
   });
 
-  await fitnessChecks();
+  await fitnessChecks(T.a);
 
   fs.writeFileSync(`${OUT}/full-users.json`, JSON.stringify({ a: P.a, b: P.b, c: P.c }));
 }
 
 // ───────────────────────────── модуль «Форма» ─────────────────────────────
-async function fitnessChecks() {
+async function fitnessChecks(adminToken) {
   const T = {};
   for (const u of ["f1", "f2"]) {
     await cloud("POST", "/api/auth/register", { body: { email: `${u}@reg.test`, password: "Fit-pass-1" } });
@@ -590,6 +590,25 @@ async function fitnessChecks() {
     check("додатково: DELETE → лишились 2 відтискання", del.status === 200 && del.data?.items?.length === 2 && !del.data.totals.some((t) => t.ex === "hang"), desc(del));
     const p1 = await cloud("GET", `/api/fitness/plan?date=${d}`, { token: T.f2 });
     check("додатково: план дня повертає записи", p1.data?.extras?.items?.length === 2, desc(p1));
+  });
+
+  await step("форма: порада тренера — кнопка «Оновити»", async () => {
+    check("порада: без доступу до AI 403", (await cloud("POST", "/api/fitness/coach/draft", { token: T.f2, body: { date: "2027-03-10" } })).status === 403);
+    const sv = await cloud("PUT", "/api/fitness/profile", { token: T.f2, body: { coachNote: "Тестова порада", coachNoteBy: "ai" } });
+    check("порада: збереження ставить дату й автора", sv.status === 200 && sv.data.coachNote === "Тестова порада" && sv.data.coachNoteBy === "ai" && !!sv.data.coachNoteAt, desc(sv));
+    const pl = await cloud("GET", "/api/fitness/plan?date=2027-03-10", { token: T.f2 });
+    check("порада: план дня віддає дату оновлення", pl.data?.coachNote === "Тестова порада" && !!pl.data.coachNoteAt, desc(pl));
+    const sv2 = await cloud("PUT", "/api/fitness/profile", { token: T.f2, body: { coachNote: "Своя", coachNoteBy: "hacker" } });
+    check("порада: чужий автор → user", sv2.data?.coachNoteBy === "user", desc(sv2));
+    if (!adminToken) return;
+    // дати доступ до AI користувачу f2 (у нього є показники, кроки й «додатково») — щоб зібрати контекст поради
+    const users = await cloud("GET", "/api/admin/users", { token: adminToken });
+    const f2 = users.data?.find?.((u) => u.email === "f2@reg.test");
+    await cloud("PATCH", "/api/admin/users/" + f2?._id, { token: adminToken, body: { aiAgentAccess: true } });
+    check("порада: крива дата 400", (await cloud("POST", "/api/fitness/coach/draft", { token: T.f2, body: { date: "xx" } })).status === 400);
+    check("порада: wish-об'єкт 400", (await cloud("POST", "/api/fitness/coach/draft", { token: T.f2, body: { date: "2027-03-10", wish: { $gt: "" } } })).status === 400);
+    const d = await cloud("POST", "/api/fitness/coach/draft", { token: T.f2, body: { date: "2027-03-10", wish: "більше ходьби" } });
+    check("порада: дані зібрано, без ключа API — 503", d.status === 503 && /ANTHROPIC_API_KEY/.test(d.data?.error || ""), desc(d));
   });
 
   await step("форма: журнал і тести", async () => {
