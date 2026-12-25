@@ -29,6 +29,7 @@ export default function ForgotPasswordPage() {
         {sent ? (
           <div className="text-center">
             <p className="text-green-400 mt-4">Якщо цей email зареєстровано — лист надіслано. Перевірте пошту.</p>
+            <p className="text-gray-400 text-sm mt-2">Посилання з листа відкриє mytracking.com.ua. Новий пароль діятиме і на домашньому сайті.</p>
             <a href="/login" className="mt-4 inline-block text-blue-400 hover:underline">Повернутись до входу</a>
           </div>
         ) : (

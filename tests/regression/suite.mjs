@@ -791,6 +791,26 @@ async function localPhase() {
       check(`local: вхід ${email}`, (await local("POST", "/api/auth/login", { body: { email, password: pw } })).status === 200);
     }
     check("local: неправильний пароль 401", (await local("POST", "/api/auth/login", { body: { email: creds[0][0], password: "wrong-pass" } })).status === 401);
+    // відновлення пароля на локальному сайті: запит іде в хмару, новий пароль діє одразу
+    {
+      const lf = await local("POST", "/api/auth/forgot-password", { body: { email: "  " + creds[1][0].toUpperCase() } });
+      check("local: forgot-password 200 (передано в хмару)", lf.status === 200, desc(lf));
+      check("local: forgot-password без email 400", (await local("POST", "/api/auth/forgot-password", { body: {} })).status === 400);
+      check("local: forgot-password email-об'єкт 400", (await local("POST", "/api/auth/forgot-password", { body: { email: { $ne: null } } })).status === 400);
+      const cu = await mongo.db("hh").collection("users").findOne({ email: creds[1][0] });
+      check("local: forgot-password — хмара записала resetToken", !!cu?.resetToken);
+      check("local: reset-password неправильний токен 400", (await local("POST", "/api/auth/reset-password", { body: { token: "bad", password: "Local-reset-1" } })).status === 400);
+      check("local: reset-password токен-об'єкт 400", (await local("POST", "/api/auth/reset-password", { body: { token: { $ne: null }, password: "Local-reset-1" } })).status === 400);
+      const lr = await local("POST", "/api/auth/reset-password", { body: { token: cu.resetToken, password: "Local-reset-1" } });
+      check("local: reset-password 200", lr.status === 200, desc(lr));
+      check("local: новий пароль діє одразу після reset", (await local("POST", "/api/auth/login", { body: { email: creds[1][0], password: "Local-reset-1" } })).status === 200);
+      // пароль змінили в хмарі (посилання з листа відкриває хмарний сайт) — локальний вхід підтягує його сам
+      await cloud("POST", "/api/auth/forgot-password", { body: { email: creds[1][0] } });
+      const cu2 = await mongo.db("hh").collection("users").findOne({ email: creds[1][0] });
+      check("cloud: reset-password для локального входу 200", (await cloud("POST", "/api/auth/reset-password", { body: { token: cu2.resetToken, password: creds[1][1] } })).status === 200);
+      await new Promise((r) => setTimeout(r, 61000)); // повторна синхронізація при вході — не частіше разу на хвилину
+      check("local: вхід паролем, щойно зміненим у хмарі", (await local("POST", "/api/auth/login", { body: { email: creds[1][0], password: creds[1][1] } })).status === 200);
+    }
     const T = (await local("POST", "/api/auth/login", { body: { email: creds[0][0], password: creds[0][1] } })).data.token;
     const tr = await local("GET", "/api/trackers", { token: T });
     check("local: трекери синхронізовано", tr.status === 200 && tr.data.length >= 1, desc(tr));
